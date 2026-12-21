@@ -2556,6 +2556,67 @@ index 588d55f8..124a8155 100644
  #endif
  }
  
+diff --git a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
+index 355c98ef..55020450 100644
+--- a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
++++ b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
+@@ -578,6 +578,7 @@ namespace
+ 
+ std::filesystem::path ResolveWindowsUserHomeDir()
+ {
++#ifdef _WIN32
+     if (const wchar_t* up = _wgetenv(L"USERPROFILE"); up && *up)
+     {
+         return std::filesystem::path(up);
+@@ -587,6 +588,12 @@ std::filesystem::path ResolveWindowsUserHomeDir()
+         const wchar_t* hp = _wgetenv(L"HOMEPATH");
+         return std::filesystem::path(std::wstring(hd) + (hp ? hp : L""));
+     }
++#else
++    if (const char* home = std::getenv("HOME"); home && *home)
++    {
++        return std::filesystem::path(home);
++    }
++#endif
+     return {};
+ }
+ 
+@@ -1009,10 +1016,17 @@ bool LIXTEEN_WORKBENCH_HOST::BindCodexGlobalMcpConfig()
+     }
+ 
+     std::filesystem::path codexHome;
++#ifdef _WIN32
+     if (const wchar_t* ch = _wgetenv(L"CODEX_HOME"); ch && *ch)
+     {
+         codexHome = std::filesystem::path(ch);
+     }
++#else
++    if (const char* ch = std::getenv("CODEX_HOME"); ch && *ch)
++    {
++        codexHome = std::filesystem::path(ch);
++    }
++#endif
+     else if (const auto home = ResolveWindowsUserHomeDir(); !home.empty())
+     {
+         codexHome = home / ".codex";
+@@ -1061,10 +1075,17 @@ bool LIXTEEN_WORKBENCH_HOST::SyncCodexMcpConfigSilent(std::string* aOutDiag)
+     }
+ 
+     std::filesystem::path codexHome;
++#ifdef _WIN32
+     if (const wchar_t* ch = _wgetenv(L"CODEX_HOME"); ch && *ch)
+     {
+         codexHome = std::filesystem::path(ch);
+     }
++#else
++    if (const char* ch = std::getenv("CODEX_HOME"); ch && *ch)
++    {
++        codexHome = std::filesystem::path(ch);
++    }
++#endif
+     else if (const auto home = ResolveWindowsUserHomeDir(); !home.empty())
+     {
+         codexHome = home / ".codex";
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 index 7ec798e4..6a6b2c84 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
@@ -2600,6 +2661,62 @@ index 7ec798e4..6a6b2c84 100644
      if (!m_notebook)
      {
          return;
+diff --git a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
+index 1cf329a7..661629d3 100644
+--- a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
++++ b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
+@@ -435,30 +435,30 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
+     }
+     m_startupUpdateChecked = true;
+ 
+-    for (const wchar_t* envName : {
+-             L"LIXTEEN_DISABLE_STARTUP_UPDATE_CHECK",
+-             L"LIXTEEN_AUTOTEST_M1_REPORT",
+-             L"LIXTEEN_AUTOTEST_M2_REPORT",
+-             L"LIXTEEN_AUTOTEST_M3_REPORT",
+-             L"LIXTEEN_AUTOTEST_M4_REPORT",
+-             L"LIXTEEN_AUTOTEST_M51_REPORT",
+-             L"LIXTEEN_AUTOTEST_M52_REPORT",
+-             L"LIXTEEN_AUTOTEST_M53_REPORT",
+-             L"LIXTEEN_AUTOTEST_M61_REPORT",
+-             L"LIXTEEN_AUTOTEST_M62_REPORT",
+-             L"LIXTEEN_AUTOTEST_M63_REPORT",
+-             L"LIXTEEN_AUTOTEST_M5_1_REPORT",
+-             L"LIXTEEN_AUTOTEST_M5_2_REPORT",
+-             L"LIXTEEN_AUTOTEST_M5_3_REPORT",
+-             L"LIXTEEN_AUTOTEST_M6_1_REPORT",
+-             L"LIXTEEN_AUTOTEST_M6_2_REPORT",
+-             L"LIXTEEN_AUTOTEST_M6_3_REPORT",
+-             L"LIXTEEN_AUTOTEST_CLEAN_PC_REPORT",
++    for (const char* envName : {
++             "LIXTEEN_DISABLE_STARTUP_UPDATE_CHECK",
++             "LIXTEEN_AUTOTEST_M1_REPORT",
++             "LIXTEEN_AUTOTEST_M2_REPORT",
++             "LIXTEEN_AUTOTEST_M3_REPORT",
++             "LIXTEEN_AUTOTEST_M4_REPORT",
++             "LIXTEEN_AUTOTEST_M51_REPORT",
++             "LIXTEEN_AUTOTEST_M52_REPORT",
++             "LIXTEEN_AUTOTEST_M53_REPORT",
++             "LIXTEEN_AUTOTEST_M61_REPORT",
++             "LIXTEEN_AUTOTEST_M62_REPORT",
++             "LIXTEEN_AUTOTEST_M63_REPORT",
++             "LIXTEEN_AUTOTEST_M5_1_REPORT",
++             "LIXTEEN_AUTOTEST_M5_2_REPORT",
++             "LIXTEEN_AUTOTEST_M5_3_REPORT",
++             "LIXTEEN_AUTOTEST_M6_1_REPORT",
++             "LIXTEEN_AUTOTEST_M6_2_REPORT",
++             "LIXTEEN_AUTOTEST_M6_3_REPORT",
++             "LIXTEEN_AUTOTEST_CLEAN_PC_REPORT",
+          })
+     {
+-        if (const wchar_t* val = _wgetenv(envName))
++        if (const char* val = std::getenv(envName))
+         {
+-            if (val[0] != L'\0')
++            if (val[0] != '\0')
+             {
+                 return;
+             }
 diff --git a/src/lixteen/library/lcsc_easyeda_converter.cpp b/src/lixteen/library/lcsc_easyeda_converter.cpp
 index 49622edb..75f3a929 100644
 --- a/src/lixteen/library/lcsc_easyeda_converter.cpp
