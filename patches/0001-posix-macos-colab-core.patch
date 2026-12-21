@@ -2443,6 +2443,18 @@ index a35268cd..7a5b4f10 100644
                  wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
              root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
          }
+diff --git a/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp b/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp
+index eb04ccf5..5f3b9432 100644
+--- a/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp
+@@ -13,6 +13,7 @@
+ #include <wx/display.h>
+ #include <wx/panel.h>
+ #include <wx/scrolwin.h>
++#include <wx/settings.h>
+ #include <wx/sizer.h>
+ #include <wx/stattext.h>
+ #include <wx/textctrl.h>
 diff --git a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
 index 039ffee7..a8057985 100644
 --- a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp

@@ -128,7 +128,7 @@ jobs:
         run: |
           set -euo pipefail
           NCPU="$(sysctl -n hw.ncpu)"
-          cmake --build "$PWD/build-gui" --parallel "${NCPU}"
+          cmake --build "$PWD/build-gui" --parallel "${NCPU}" -- -k 0
           ccache -s
           cmake --install "$PWD/build-gui" --prefix "$PWD/install-gui"
           ls -la "$PWD/install-gui"
