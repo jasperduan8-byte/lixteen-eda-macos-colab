@@ -15,6 +15,220 @@ index a204978a..22525d43 100644
  endif()
  
  # Require the same wxWidgets version as is used by wxPython
+diff --git a/engine/kicad/common/dsnlexer.cpp b/engine/kicad/common/dsnlexer.cpp
+index 3337eaaf..8a3e4337 100644
+--- a/engine/kicad/common/dsnlexer.cpp
++++ b/engine/kicad/common/dsnlexer.cpp
+@@ -649,90 +649,145 @@ L_read:
+ 
+             head = cur;
+ 
+-            while( head<limit )
++            std::string openLine;
++            int         openLineNum = 0;
++            int         openErrOff  = 0;
++            int         contLines   = 0;
++
++            for( ;; )
+             {
+-                // ESCAPE SEQUENCES:
+-                if( *head =='\\' )
++                while( head < limit )
+                 {
+-                    char    tbuf[8];
+-                    char    c;
+-                    int     i;
+-
+-                    if( ++head >= limit )
+-                        break;  // throw exception at L_unterminated
+-
+-                    switch( *head++ )
++                    // ESCAPE SEQUENCES:
++                    if( *head == '\\' )
+                     {
+-                    case '"':
+-                    case '\\':  c = head[-1];   break;
+-                    case 'a':   c = '\x07';     break;
+-                    case 'b':   c = '\x08';     break;
+-                    case 'f':   c = '\x0c';     break;
+-                    case 'n':   c = '\n';       break;
+-                    case 'r':   c = '\r';       break;
+-                    case 't':   c = '\x09';     break;
+-                    case 'v':   c = '\x0b';     break;
+-
+-                    case 'x':   // 1 or 2 byte hex escape sequence
+-                        for( i = 0; i < 2; ++i )
+-                        {
+-                            if( !isxdigit( head[i] ) )
+-                                break;
++                        char    tbuf[8];
++                        char    c;
++                        int     i;
+ 
+-                            tbuf[i] = head[i];
++                        if( ++head >= limit )
++                        {
++                            wxString errtxt( _( "Unterminated delimited string" ) );
++                            THROW_PARSE_ERROR( errtxt, CurSource(),
++                                               contLines > 0 ? openLine.c_str() : CurLine(),
++                                               contLines > 0 ? openLineNum : CurLineNumber(),
++                                               contLines > 0 ? openErrOff
++                                                             : static_cast<int>( cur - start + curText.length() ) );
+                         }
+ 
+-                        tbuf[i] = '\0';
+-
+-                        if( i > 0 )
+-                            c = (char) strtoul( tbuf, nullptr, 16 );
+-                        else
+-                            c = 'x';   // a goofed hex escape sequence, interpret as 'x'
+-
+-                        head += i;
+-                        break;
+-
+-                    default:    // 1-3 byte octal escape sequence
+-                        --head;
+-
+-                        for( i=0; i<3; ++i )
++                        switch( *head++ )
+                         {
+-                            if( head[i] < '0' || head[i] > '7' )
+-                                break;
+-
+-                            tbuf[i] = head[i];
++                        case '"':
++                        case '\\':  c = head[-1];   break;
++                        case 'a':   c = '\x07';     break;
++                        case 'b':   c = '\x08';     break;
++                        case 'f':   c = '\x0c';     break;
++                        case 'n':   c = '\n';       break;
++                        case 'r':   c = '\r';       break;
++                        case 't':   c = '\x09';     break;
++                        case 'v':   c = '\x0b';     break;
++
++                        case 'x':   // 1 or 2 byte hex escape sequence
++                            for( i = 0; i < 2; ++i )
++                            {
++                                if( !isxdigit( head[i] ) )
++                                    break;
++
++                                tbuf[i] = head[i];
++                            }
++
++                            tbuf[i] = '\0';
++
++                            if( i > 0 )
++                                c = (char) strtoul( tbuf, nullptr, 16 );
++                            else
++                                c = 'x';   // a goofed hex escape sequence, interpret as 'x'
++
++                            head += i;
++                            break;
++
++                        default:    // 1-3 byte octal escape sequence
++                            --head;
++
++                            for( i = 0; i < 3; ++i )
++                            {
++                                if( head[i] < '0' || head[i] > '7' )
++                                    break;
++
++                                tbuf[i] = head[i];
++                            }
++
++                            tbuf[i] = '\0';
++
++                            if( i > 0 )
++                                c = (char) strtoul( tbuf, nullptr, 8 );
++                            else
++                                c = '\\';   // a goofed octal escape sequence, interpret as '\'
++
++                            head += i;
++                            break;
+                         }
+ 
+-                        tbuf[i] = '\0';
+-
+-                        if( i > 0 )
+-                            c = (char) strtoul( tbuf, nullptr, 8 );
+-                        else
+-                            c = '\\';   // a goofed octal escape sequence, interpret as '\'
++                        curText += c;
++                    }
+ 
+-                        head += i;
+-                        break;
++                    else if( *head == '"' )     // end of the non-specctraMode DSN_STRING
++                    {
++                        curTok = DSN_STRING;
++                        ++head;                 // omit this trailing double quote
++                        goto exit;
+                     }
+ 
+-                    curText += c;
+-                }
++                    else
++                    {
++                        if( *head == '\r' && ( head + 1 < limit ) && head[1] == '\n' )
++                            ++head;             // normalize CRLF inside multi-line strings to LF
++                        curText += *head++;
++                    }
++                }   // while
+ 
+-                else if( *head == '"' )     // end of the non-specctraMode DSN_STRING
++                // Reached end of line inside a quoted string. Safely tolerate literal multi-line
++                // strings (e.g. raw newlines inside "(text \"...\")" or "(property ...)") while
++                // still catching genuinely unclosed quotes before a new S-expression tag or EOF.
++                if( contLines == 0 )
+                 {
+-                    curTok = DSN_STRING;
+-                    ++head;                 // omit this trailing double quote
+-                    goto exit;
++                    openLineNum = CurLineNumber();
++                    openLine    = CurLine() ? CurLine() : "";
++                    openErrOff  = static_cast<int>( cur - start + curText.length() );
+                 }
+ 
+-                else
+-                    curText += *head++;
++                if( contLines >= 128 )
++                    break;
++
++                if( readLine() == 0 )
++                    break;
++
++                ++contLines;
++                cur  = start;
++                head = start;
+ 
+-            }   // while
++                const char* p = start;
++                while( p < limit && isSpace( *p ) )
++                    ++p;
++
++                if( p < limit && *p == '(' )
++                {
++                    const char* k = p + 1;
++                    while( k < limit && ( ( *k >= 'a' && *k <= 'z' ) || *k == '_' ) )
++                        ++k;
++
++                    if( k > p + 1 && ( k >= limit || isSpace( *k ) || *k == ')' ) )
++                        break;
++                }
++            }
+ 
+             // L_unterminated:
+             wxString errtxt( _( "Unterminated delimited string" ) );
+-            THROW_PARSE_ERROR( errtxt, CurSource(), CurLine(), CurLineNumber(),
+-                               cur - start + curText.length() );
++            THROW_PARSE_ERROR( errtxt, CurSource(),
++                               contLines > 0 ? openLine.c_str() : CurLine(),
++                               contLines > 0 ? openLineNum : CurLineNumber(),
++                               contLines > 0 ? openErrOff
++                                             : static_cast<int>( cur - start + curText.length() ) );
+         }
+     }
+     else    // is specctraMode, tests in this block should not occur in KiCad mode.
 diff --git a/engine/kicad/common/lixteen_theme_bridge.cpp b/engine/kicad/common/lixteen_theme_bridge.cpp
 index 38333682..67135f28 100644
 --- a/engine/kicad/common/lixteen_theme_bridge.cpp
@@ -30,6 +244,187 @@ index 38333682..67135f28 100644
      }
  
  private:
+diff --git a/engine/kicad/common/lixteen_ui_fonts.cpp b/engine/kicad/common/lixteen_ui_fonts.cpp
+index 5583bd9c..6b011d91 100644
+--- a/engine/kicad/common/lixteen_ui_fonts.cpp
++++ b/engine/kicad/common/lixteen_ui_fonts.cpp
+@@ -6,10 +6,12 @@
+ #include <wx/combobox.h>
+ #include <wx/dataview.h>
+ #include <wx/dc.h>
++#include <wx/display.h>
+ #include <wx/fontutil.h>
+ #include <wx/grid.h>
+ #include <wx/listctrl.h>
+ #include <wx/radiobut.h>
++#include <wx/settings.h>
+ #include <wx/spinctrl.h>
+ #include <wx/stattext.h>
+ #include <wx/statusbr.h>
+@@ -172,6 +174,8 @@ wxString LixteenGetUiFontFaceName()
+     }
+ #ifdef __WXMSW__
+     return wxS( "Microsoft YaHei UI" );
++#elif defined( __WXOSX__ )
++    return wxS( "PingFang SC" );
+ #else
+     return wxEmptyString;
+ #endif
+@@ -191,6 +195,26 @@ wxString LixteenGetUiMediumFontFaceName()
+ 
+ namespace
+ {
++#ifdef __WXOSX__
++// Windows 96-DPI points render 1.333x larger in logical pixels than macOS 72-DPI points.
++// Scaling logical UI font points by 1.22 aligns Lixteen's 9..14pt hierarchy with native macOS
++// typography (~13pt body, ~12.5pt controls, ~14.5pt section titles) while fitting all FromDIP()
++// toolbar buttons and badges cleanly.
++constexpr double kMacPointScale = 1.22;
++#else
++constexpr double kMacPointScale = 1.0;
++#endif
++
++double ToNativePointSize( double aLogicalPt )
++{
++    return aLogicalPt * kMacPointScale;
++}
++
++double FromNativePointSize( double aNativePt )
++{
++    return aNativePt / kMacPointScale;
++}
++
+ std::pair<int, int> QueryPhysicalMonitorResolution( wxWindow* aRefWindow )
+ {
+ #ifdef __WXMSW__
+@@ -225,6 +249,18 @@ std::pair<int, int> QueryPhysicalMonitorResolution( wxWindow* aRefWindow )
+     }
+     return { std::max( 1, ::GetSystemMetrics( SM_CXSCREEN ) ),
+              std::max( 1, ::GetSystemMetrics( SM_CYSCREEN ) ) };
++#elif defined( __WXOSX__ )
++    const int dispIdx = aRefWindow ? wxDisplay::GetFromWindow( aRefWindow ) : 0;
++    wxDisplay disp( dispIdx != wxNOT_FOUND ? dispIdx : 0 );
++    const wxRect geom = disp.GetGeometry();
++    const double scale = aRefWindow ? std::max( 1.0, aRefWindow->GetContentScaleFactor() )
++                                    : std::max( 1.0, disp.GetScaleFactor() );
++    if( geom.width > 0 && geom.height > 0 )
++    {
++        return { static_cast<int>( std::lround( geom.width * scale ) ),
++                 static_cast<int>( std::lround( geom.height * scale ) ) };
++    }
++    return { 2560, 1600 };
+ #else
+     (void)aRefWindow;
+     return { 1920, 1080 };
+@@ -444,7 +480,7 @@ wxFontWeight LixteenGetFontRoleDefaultWeight( LIXTEEN_FONT_ROLE aRole )
+ wxFont LixteenMakeUiFont( wxFontWeight aWeight, double aDeltaPt )
+ {
+     LixteenEnsurePrivateUiFontsLoaded();
+-    const double targetPt = std::max( 8.5, LixteenGetUiBaseFontPt() + aDeltaPt );
++    const double targetPt = ToNativePointSize( std::max( 8.5, LixteenGetUiBaseFontPt() + aDeltaPt ) );
+     const bool   useNativeMedium =
+         g_roundedMediumLoaded.load( std::memory_order_acquire ) &&
+         ( aWeight == wxFONTWEIGHT_MEDIUM || aWeight == wxFONTWEIGHT_SEMIBOLD );
+@@ -462,6 +498,14 @@ wxFont LixteenMakeUiFont( wxFontWeight aWeight, double aDeltaPt )
+ 
+ wxFont LixteenScaleFontForMemoryDC( const wxWindow* aWin, const wxDC& aMemDc, const wxFont& aFont )
+ {
++#ifdef __WXOSX__
++    // On macOS Cocoa, logical coordinates and wxFont point sizes are already in 72-DPI points
++    // and CoreGraphics applies the Retina backing scale factor automatically. Scaling by
++    // GetDPI()/GetPPI() would double-scale fonts (2x) on Retina displays.
++    (void)aWin;
++    (void)aMemDc;
++    return aFont;
++#else
+     if( !aWin || !aFont.IsOk() )
+         return aFont;
+     const int winDpi = aWin->GetDPI().y;
+@@ -474,6 +518,7 @@ wxFont LixteenScaleFontForMemoryDC( const wxWindow* aWin, const wxDC& aMemDc, co
+         return scaled;
+     }
+     return aFont;
++#endif
+ }
+ 
+ wxFont LixteenMakeRoleFont( LIXTEEN_FONT_ROLE aRole, wxFontWeight aWeightOverride )
+@@ -520,6 +565,10 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+     const wxString face      = LixteenGetUiFontFaceName();
+     const wxString medFace   = LixteenGetUiMediumFontFaceName();
+     const bool     hasNativeMedium = g_roundedMediumLoaded.load( std::memory_order_acquire );
++    const wxFont   sysGuiFont      = wxSystemSettings::GetFont( wxSYS_DEFAULT_GUI_FONT );
++    const double   sysDefaultPt    = ( sysGuiFont.IsOk() && sysGuiFont.GetFractionalPointSize() > 5.0 )
++                                         ? sysGuiFont.GetFractionalPointSize()
++                                         : 9.5;
+ 
+     auto walk = [&]( wxWindow* aWin, auto& self ) -> void
+     {
+@@ -551,17 +600,18 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+                 !curFace.IsEmpty() &&
+                 ( ( !face.IsEmpty() && curFace.CmpNoCase( face ) == 0 ) ||
+                   ( !medFace.IsEmpty() && curFace.CmpNoCase( medFace ) == 0 ) );
+-            const double curPt = cur.IsOk() ? cur.GetFractionalPointSize() : 0.0;
++            const double curPt        = cur.IsOk() ? cur.GetFractionalPointSize() : 0.0;
++            const double curLogicalPt = FromNativePointSize( curPt );
+ 
+             if( wxDynamicCast( aWin, wxStatusBar ) )
+             {
+                 deltaPt = LixteenGetFontRoleDeltaPt( LIXTEEN_FONT_ROLE::BODY_SECONDARY );
+             }
+-            else if( alreadyLixteenFace && curPt >= 6.5 && std::abs( curPt - basePt ) >= 0.2 )
++            else if( alreadyLixteenFace && curLogicalPt >= 6.5 && std::abs( curLogicalPt - basePt ) >= 0.2 )
+             {
+                 // Preserve BOTH intentional positive headings and negative secondary/caption deltas
+                 // already set via LixteenMakeUiFont / LixteenMakeRoleFont before tree sync.
+-                deltaPt = std::clamp( curPt - basePt, -3.5, 8.0 );
++                deltaPt = std::clamp( curLogicalPt - basePt, -3.5, 8.0 );
+             }
+             else if( wxDynamicCast( aWin, wxButton ) ||
+                      wxDynamicCast( aWin, wxChoice ) ||
+@@ -592,26 +642,26 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+                 {
+                     deltaPt = LixteenGetFontRoleDeltaPt( LIXTEEN_FONT_ROLE::BODY_SECONDARY );
+                 }
+-                else if( curPt >= 12.5 )
++                else if( curPt >= sysDefaultPt + 3.0 )
+                 {
+-                    deltaPt = std::clamp( curPt - 9.5, 2.0, 8.0 );
++                    deltaPt = std::clamp( FromNativePointSize( curPt - sysDefaultPt ), 2.0, 8.0 );
+                 }
+-                else if( curPt >= 11.0 && wt >= wxFONTWEIGHT_SEMIBOLD )
++                else if( curPt >= sysDefaultPt + 1.5 && wt >= wxFONTWEIGHT_SEMIBOLD )
+                 {
+-                    deltaPt = std::clamp( curPt - 9.5, 0.5, 3.0 );
++                    deltaPt = std::clamp( FromNativePointSize( curPt - sysDefaultPt ), 0.5, 3.0 );
+                 }
+                 else
+                 {
+                     deltaPt = LixteenGetFontRoleDeltaPt( LIXTEEN_FONT_ROLE::BODY_PRIMARY );
+                 }
+             }
+-            else if( curPt >= 12.5 )
++            else if( curPt >= sysDefaultPt + 3.0 )
+             {
+-                deltaPt = std::clamp( curPt - 9.5, 2.0, 8.0 );
++                deltaPt = std::clamp( FromNativePointSize( curPt - sysDefaultPt ), 2.0, 8.0 );
+             }
+-            else if( curPt >= 11.0 && wt >= wxFONTWEIGHT_SEMIBOLD )
++            else if( curPt >= sysDefaultPt + 1.5 && wt >= wxFONTWEIGHT_SEMIBOLD )
+             {
+-                deltaPt = std::clamp( curPt - 9.5, 0.5, 3.0 );
++                deltaPt = std::clamp( FromNativePointSize( curPt - sysDefaultPt ), 0.5, 3.0 );
+             }
+ 
+             RegisterWindowFontOverride( aWin, deltaPt, wxFONTWEIGHT_INVALID );
+@@ -622,7 +672,7 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+             hasNativeMedium && ( wt == wxFONTWEIGHT_MEDIUM || wt == wxFONTWEIGHT_SEMIBOLD );
+         const wxFontWeight effWt   = useMed ? wxFONTWEIGHT_NORMAL : wt;
+         const wxString&    effFace = useMed ? medFace : face;
+-        wxFont updated( wxFontInfo( std::max( 8.0, basePt + deltaPt ) )
++        wxFont updated( wxFontInfo( ToNativePointSize( std::max( 8.0, basePt + deltaPt ) ) )
+                             .Family( wxFONTFAMILY_SWISS )
+                             .Weight( effWt ) );
+         updated.SetStyle( st );
 diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
 index 385aa340..450fa4a9 100644
 --- a/engine/kicad/kicad/CMakeLists.txt
@@ -1936,6 +2331,125 @@ index 00000000..b853cee2
 +    std::cerr << "Unknown command: " << cmd << "\n";
 +    return 2;
 +}
+diff --git a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
+index e7091694..556e57d1 100644
+--- a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
++++ b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
+@@ -3037,7 +3037,12 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
+ 
+     const MacThemePalette pal       = GetMacPalette(m_dark);
+     const int             themeMode = static_cast<int>(pal.mode);
+-    const int             dpi100    = FromDIP(100) * 256 + LixteenGetUiFontTenths();
++#ifdef __WXOSX__
++    const double          contentScale = std::max(1.0, GetContentScaleFactor());
++    const int             dpi100       = static_cast<int>(std::lround(contentScale * 100.0)) * 256 + LixteenGetUiFontTenths();
++#else
++    const int             dpi100       = FromDIP(100) * 256 + LixteenGetUiFontTenths();
++#endif
+     const bool            filterActiveNow = m_host && m_host->IsActiveSelectionFilterShown();
+     const std::string     shuttleScNow =
+         m_host ? m_host->GetEffectiveShortcut("lixteen.cross_probe_shuttle") : std::string("F4");
+@@ -3055,10 +3060,18 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
+         return;
+     }
+ 
++#ifdef __WXOSX__
++    if (!m_paintCacheBmp.IsOk() || m_paintCacheBmp.GetDIPSize() != sz ||
++        std::abs(m_paintCacheBmp.GetScaleFactor() - contentScale) > 0.01)
++    {
++        m_paintCacheBmp.CreateWithDIPSize(sz, contentScale, wxBITMAP_SCREEN_DEPTH);
++    }
++#else
+     if (!m_paintCacheBmp.IsOk() || m_paintCacheBmp.GetSize() != sz)
+     {
+         m_paintCacheBmp = wxBitmap(sz.x, sz.y, 24);
+     }
++#endif
+     if (!m_paintCacheBmp.IsOk())
+     {
+         return;
+diff --git a/src/lixteen/kicad_wb/lixteen_canvas_tool_dock.cpp b/src/lixteen/kicad_wb/lixteen_canvas_tool_dock.cpp
+index 961850c5..431ec9db 100644
+--- a/src/lixteen/kicad_wb/lixteen_canvas_tool_dock.cpp
++++ b/src/lixteen/kicad_wb/lixteen_canvas_tool_dock.cpp
+@@ -8,6 +8,7 @@
+ #include <wx/menu.h>
+ 
+ #include <algorithm>
++#include <cmath>
+ #include <memory>
+ 
+ namespace
+@@ -642,11 +643,21 @@ void LIXTEEN_CANVAS_TOOL_DOCK::onPaint(wxPaintEvent&)
+     }
+ 
+     DockPaintCache& slot = m_paintCache[m_darkTheme ? 1 : 0];
++#ifdef __WXOSX__
++    const double contentScale = std::max(1.0, GetContentScaleFactor());
++    if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz ||
++        std::abs(slot.bmp.GetScaleFactor() - contentScale) > 0.01 ||
++        slot.activeMask != activeMask || slot.hoverIdx != m_hoverIndex ||
++        slot.pressIdx != m_pressedIndex)
++    {
++        slot.bmp.CreateWithDIPSize(sz, contentScale, wxBITMAP_SCREEN_DEPTH);
++#else
+     if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz ||
+         slot.activeMask != activeMask || slot.hoverIdx != m_hoverIndex ||
+         slot.pressIdx != m_pressedIndex)
+     {
+         slot.bmp = wxBitmap(sz.x, sz.y, 24);
++#endif
+         if (!slot.bmp.IsOk())
+         {
+             return;
+diff --git a/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp b/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp
+index 3f3b6596..1e23348a 100644
+--- a/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp
++++ b/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp
+@@ -101,11 +101,20 @@ private:
+         }
+         const MacThemePalette pal    = lixteen::wb::GetMacPalette(m_dark);
+         const int             slot   = std::clamp(static_cast<int>(pal.mode), 0, 2);
+-        const int             dpi100 = FromDIP(100);
++#ifdef __WXOSX__
++        const double          contentScale = std::max(1.0, GetContentScaleFactor());
++        const int             dpi100       = static_cast<int>(std::lround(contentScale * 100.0));
++#else
++        const int             dpi100       = FromDIP(100);
++#endif
+         auto&                 c      = m_cache[slot];
+         if (!c.bmp.IsOk() || c.sz != sz || c.dpi100 != dpi100)
+         {
++#ifdef __WXOSX__
++            c.bmp.CreateWithDIPSize(sz, contentScale, wxBITMAP_SCREEN_DEPTH);
++#else
+             c.bmp    = wxBitmap(sz.x, sz.y, 24);
++#endif
+             c.sz     = sz;
+             c.dpi100 = dpi100;
+             if (c.bmp.IsOk())
+@@ -167,11 +176,20 @@ private:
+         }
+         const MacThemePalette pal    = lixteen::wb::GetMacPalette(m_dark);
+         const int             slot   = std::clamp(static_cast<int>(pal.mode), 0, 2);
+-        const int             dpi100 = FromDIP(100);
++#ifdef __WXOSX__
++        const double          contentScale = std::max(1.0, GetContentScaleFactor());
++        const int             dpi100       = static_cast<int>(std::lround(contentScale * 100.0));
++#else
++        const int             dpi100       = FromDIP(100);
++#endif
+         auto&                 c      = m_cache[slot];
+         if (!c.bmp.IsOk() || c.sz != sz || c.dpi100 != dpi100)
+         {
++#ifdef __WXOSX__
++            c.bmp.CreateWithDIPSize(sz, contentScale, wxBITMAP_SCREEN_DEPTH);
++#else
+             c.bmp    = wxBitmap(sz.x, sz.y, 24);
++#endif
+             c.sz     = sz;
+             c.dpi100 = dpi100;
+             if (c.bmp.IsOk())
 diff --git a/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp b/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
 index 72aec3f7..6fc8fad6 100644
 --- a/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
@@ -2298,6 +2812,80 @@ index 43baf63c..b886f506 100644
                  wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
              root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
          }
+diff --git a/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp b/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp
+index 544b1c81..6805f01a 100644
+--- a/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp
++++ b/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp
+@@ -506,7 +506,7 @@ void MacToolbarButton::onPaint(wxPaintEvent&)
+     MixHash64(key, static_cast<std::uint64_t>(m_minHeightDip));
+     MixHash64(key, static_cast<std::uint64_t>(m_fontDeltaPt + 32));
+     MixHash64(key, m_forceBold ? 1ULL : 0ULL);
+-    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
++    MixHash64(key, PaintCacheScaleKey(this));
+     MixHash64(key, static_cast<std::uint64_t>(LixteenGetUiFontTenths()));
+     if (m_customDotColour.IsOk())
+     {
+@@ -517,7 +517,7 @@ void MacToolbarButton::onPaint(wxPaintEvent&)
+     PaintCacheSlot& slot     = m_paintCache[cacheIdx];
+     if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz || slot.key != key)
+     {
+-        slot.bmp = wxBitmap(sz.x, sz.y, 24);
++        slot.bmp = CreatePaintCacheBitmap(this, sz);
+         if (!slot.bmp.IsOk())
+         {
+             return;
+@@ -1258,14 +1258,14 @@ void MacSegmentedControl::onPaint(wxPaintEvent&)
+     MixHash64(key, static_cast<std::uint64_t>(m_minSegWidthDip));
+     MixHash64(key, static_cast<std::uint64_t>(m_heightDip));
+     MixHash64(key, static_cast<std::uint64_t>(m_items.size()));
+-    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
++    MixHash64(key, PaintCacheScaleKey(this));
+     MixHash64(key, static_cast<std::uint64_t>(LixteenGetUiFontTenths()));
+ 
+     const size_t  modeIdx = static_cast<size_t>(pal.mode) < 3 ? static_cast<size_t>(pal.mode) : 0;
+     SegCacheSlot& slot    = m_paintCache[modeIdx];
+     if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz || slot.key != key)
+     {
+-        slot.bmp = wxBitmap(sz.x, sz.y, 24);
++        slot.bmp = CreatePaintCacheBitmap(this, sz);
+         if (!slot.bmp.IsOk())
+         {
+             return;
+@@ -1543,7 +1543,7 @@ void MacCardPanel::onPaint(wxPaintEvent&)
+     MixHash64(key, PackColourRgba(m_fillColour));
+     MixHash64(key, PackColourRgba(m_borderColour));
+     MixHash64(key, static_cast<std::uint64_t>(m_radiusDip));
+-    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
++    MixHash64(key, PaintCacheScaleKey(this));
+ 
+     for (const auto& s : m_paintCache)
+     {
+@@ -1556,7 +1556,7 @@ void MacCardPanel::onPaint(wxPaintEvent&)
+ 
+     auto& slot = m_paintCache[m_nextCacheSlot];
+     m_nextCacheSlot = (m_nextCacheSlot + 1) % 4;
+-    slot.bmp   = wxBitmap(sz.x, sz.y, 24);
++    slot.bmp   = CreatePaintCacheBitmap(this, sz);
+     slot.valid = false;
+     if (!slot.bmp.IsOk())
+     {
+@@ -1739,14 +1739,14 @@ void MacStatusBadge::onPaint(wxPaintEvent&)
+     MixHash64(key, static_cast<std::uint64_t>(m_tone));
+     MixHash64(key, m_showDot ? 1ULL : 0ULL);
+     MixHash64(key, static_cast<std::uint64_t>(m_fontDeltaPt + 32));
+-    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
++    MixHash64(key, PaintCacheScaleKey(this));
+     MixHash64(key, static_cast<std::uint64_t>(LixteenGetUiFontTenths()));
+ 
+     const size_t    modeIdx = static_cast<size_t>(pal.mode) < 3 ? static_cast<size_t>(pal.mode) : 0;
+     BadgeCacheSlot& slot    = m_paintCache[modeIdx];
+     if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz || slot.key != key)
+     {
+-        slot.bmp = wxBitmap(sz.x, sz.y, 24);
++        slot.bmp = CreatePaintCacheBitmap(this, sz);
+         if (!slot.bmp.IsOk())
+         {
+             return;
 diff --git a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
 index a35268cd..7a5b4f10 100644
 --- a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
@@ -2770,6 +3358,40 @@ index 1cf329a7..661629d3 100644
              {
                  return;
              }
+diff --git a/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h b/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h
+index e6e7d970..21cafaf5 100644
+--- a/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h
++++ b/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h
+@@ -74,6 +74,29 @@ inline wxFont MakeUiFont(const wxWindow* /*aWin*/, wxFontWeight aWeight, int aDe
+     return LixteenMakeUiFont(aWeight, static_cast<double>(aDeltaPt) - 0.8);
+ }
+ 
++inline wxBitmap CreatePaintCacheBitmap(const wxWindow* aWin, const wxSize& aLogicalSize)
++{
++    wxBitmap bmp;
++#ifdef __WXOSX__
++    const double scale = aWin ? std::max(1.0, aWin->GetContentScaleFactor()) : 1.0;
++    bmp.CreateWithDIPSize(aLogicalSize, scale, wxBITMAP_SCREEN_DEPTH);
++#else
++    (void)aWin;
++    bmp.Create(aLogicalSize.x, aLogicalSize.y, 24);
++#endif
++    return bmp;
++}
++
++inline std::uint64_t PaintCacheScaleKey(const wxWindow* aWin)
++{
++#ifdef __WXOSX__
++    const double scale = aWin ? std::max(1.0, aWin->GetContentScaleFactor()) : 1.0;
++    return static_cast<std::uint64_t>(std::lround(scale * 100.0));
++#else
++    return aWin ? static_cast<std::uint64_t>(aWin->FromDIP(100)) : 100ULL;
++#endif
++}
++
+ struct CrispTextRun
+ {
+     wxString text;
 diff --git a/src/lixteen/library/lcsc_easyeda_converter.cpp b/src/lixteen/library/lcsc_easyeda_converter.cpp
 index 49622edb..75f3a929 100644
 --- a/src/lixteen/library/lcsc_easyeda_converter.cpp
