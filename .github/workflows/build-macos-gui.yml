@@ -70,12 +70,19 @@ jobs:
           PY_PREFIX="$(brew --prefix python@3.11)"
           PY_FW="${PY_PREFIX}/Frameworks/Python.framework"
           PY_VER="3.11"
-          PY_EXE="${PY_FW}/Versions/${PY_VER}/bin/python3"
-          PY_INC="${PY_FW}/Versions/${PY_VER}/include/python${PY_VER}"
-          PY_LIB="${PY_FW}/Versions/${PY_VER}/lib/libpython${PY_VER}.dylib"
-          if [ ! -f "${PY_LIB}" ]; then
-            PY_LIB="${PY_FW}/Versions/${PY_VER}/Python"
+          PY_EXE="${PY_FW}/Versions/${PY_VER}/bin/python${PY_VER}"
+          if [ ! -x "${PY_EXE}" ]; then
+            PY_EXE="${PY_PREFIX}/bin/python${PY_VER}"
           fi
+          PY_INC="${PY_FW}/Versions/${PY_VER}/include/python${PY_VER}"
+          PY_LIB="${PY_FW}/Versions/${PY_VER}/Python"
+          if [ ! -f "${PY_LIB}" ]; then
+            PY_LIB="${PY_FW}/Versions/${PY_VER}/lib/libpython${PY_VER}.dylib"
+          fi
+          echo "PY_EXE=${PY_EXE} ($("${PY_EXE}" --version))"
+          echo "PY_INC=${PY_INC}"
+          echo "PY_LIB=${PY_LIB}"
+          test -x "${PY_EXE}" && test -d "${PY_INC}" && test -f "${PY_LIB}"
 
           NGSPICE_PREFIX="$(brew --prefix libngspice)"
           OCC_PREFIX="$(brew --prefix opencascade)"
