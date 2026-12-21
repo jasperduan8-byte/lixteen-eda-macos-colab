@@ -44,7 +44,7 @@ if [[ "${MODE}" == "standalone" ]]; then
         -DCMAKE_BUILD_TYPE="${BUILD_TYPE}" \
         -DCMAKE_OSX_ARCHITECTURES="${ARCH}" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET="13.0" \
-        -DCMAKE_PREFIX_PATH="${BREW_PREFIX};${BREW_PREFIX}/opt/sqlite;${BREW_PREFIX}/opt/curl"
+        -DCMAKE_IGNORE_PREFIX_PATH="${BREW_PREFIX};${BREW_PREFIX}/opt/sqlite;${BREW_PREFIX}/opt/curl;${BREW_PREFIX}/opt/zlib"
     cmake --build "${BUILD_DIR}" -j "${NCPU}"
 
     echo "=== Running POSIX Unix Domain Socket MCP Self-Test ==="

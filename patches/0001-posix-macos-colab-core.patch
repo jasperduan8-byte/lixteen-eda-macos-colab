@@ -2063,20 +2063,23 @@ index 55e5f84..3083656 100644
  
  #ifdef _WIN32
 diff --git a/src/lixteen/sim/ngspice_runner.cpp b/src/lixteen/sim/ngspice_runner.cpp
-index 7f200dc..a434262 100644
+index 7f200dc..779ad1b 100644
 --- a/src/lixteen/sim/ngspice_runner.cpp
 +++ b/src/lixteen/sim/ngspice_runner.cpp
-@@ -15,6 +15,9 @@
+@@ -15,6 +15,12 @@
  #define NOMINMAX
  #endif
  #include <windows.h>
 +#else
 +#include <cstdlib>
 +#include <dlfcn.h>
++#if defined(__APPLE__)
++#include <mach-o/dyld.h>
++#endif
  #endif
  
  namespace lixteen::sim
-@@ -136,6 +139,8 @@ struct NgspiceDllState
+@@ -136,6 +142,8 @@ struct NgspiceDllState
      NgspiceCaptureCtx* active_ctx = nullptr;
  #ifdef _WIN32
      HMODULE          hmod = nullptr;
@@ -2085,7 +2088,7 @@ index 7f200dc..a434262 100644
  #endif
      FnNgSpiceInit    pInit    = nullptr;
      FnNgSpiceCirc    pCirc    = nullptr;
-@@ -236,8 +241,62 @@ struct NgspiceDllState
+@@ -236,8 +244,78 @@ struct NgspiceDllState
          loaded = true;
          return true;
  #else
@@ -2097,6 +2100,22 @@ index 7f200dc..a434262 100644
 +            candidates.emplace_back(envLib);
 +        }
 +#if defined(__APPLE__)
++        {
++            uint32_t bufSz = 4096;
++            std::string exeBuf(bufSz, '\0');
++            if (_NSGetExecutablePath(exeBuf.data(), &bufSz) == 0)
++            {
++                std::error_code ec;
++                const auto exeDir = std::filesystem::weakly_canonical(std::filesystem::path(exeBuf.c_str()), ec).parent_path();
++                if (!exeDir.empty())
++                {
++                    candidates.emplace_back((exeDir / "lib" / "libngspice.0.dylib").string());
++                    candidates.emplace_back((exeDir / "lib" / "libngspice.dylib").string());
++                    candidates.emplace_back((exeDir / "libngspice.0.dylib").string());
++                }
++            }
++        }
++        candidates.emplace_back("@executable_path/lib/libngspice.0.dylib");
 +        candidates.emplace_back("@executable_path/../Frameworks/libngspice.0.dylib");
 +        candidates.emplace_back("@executable_path/../Frameworks/libngspice.dylib");
 +        candidates.emplace_back("/opt/homebrew/lib/libngspice.0.dylib");

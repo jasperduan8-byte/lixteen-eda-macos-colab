@@ -3,6 +3,9 @@ name: Build Lixteen EDA macOS (arm64)
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'releases/**'
+      - 'README.md'
   workflow_dispatch:
     inputs:
       build_mode:
@@ -27,11 +30,11 @@ jobs:
           git clone --depth 1 https://github.com/lsl116-lsl/Lixteen_Eda_Public.git Lixteen_Eda_Public
           git -C Lixteen_Eda_Public apply ../patches/0001-posix-macos-colab-core.patch
 
-      - name: Bootstrap Homebrew Toolchain
+      - name: Bootstrap Homebrew Build Tools & libngspice
         run: |
           bash macos/scripts/bootstrap_macos.sh "${{ inputs.build_mode == 'full' && 'full' || 'core' }}"
 
-      - name: Build & Self-Test Lixteen EDA for macOS arm64
+      - name: Build & Self-Test Lixteen EDA for macOS arm64 (System SDK libs)
         env:
           LIXTEEN_CRED_FILE: /tmp/lixteen_ci_cred_test.json
         run: |
@@ -41,34 +44,102 @@ jobs:
             --arch arm64 \
             --sign -
 
-      - name: Run Full Native macOS Solver Verification Suite
+      - name: Package Self-Contained Portable macOS arm64 Bundle (Zero Homebrew Required)
+        if: ${{ (inputs.build_mode || 'standalone') == 'standalone' }}
+        run: |
+          set -euo pipefail
+          BUILD_DIR="$PWD/Lixteen_Eda_Public/.local/build/macos-arm64-Release-core"
+          PKG_DIR="$PWD/dist/lixteen-eda-macos-arm64"
+          mkdir -p "${PKG_DIR}/lib"
+
+          cp -f "${BUILD_DIR}/lixteen-mcp-server" "${PKG_DIR}/"
+          cp -f "${BUILD_DIR}/lixteen-compute-cli" "${PKG_DIR}/"
+          cp -f macos/bridge_client.py "${PKG_DIR}/"
+          cp -f colab/Lixteen_EDA_Colab_Backend.ipynb "${PKG_DIR}/"
+          cp -f colab/server.py colab/start_colab_daemon.sh "${PKG_DIR}/"
+
+          echo "=== Verifying executables have ZERO Homebrew dependencies ==="
+          otool -L "${PKG_DIR}/lixteen-mcp-server"
+          otool -L "${PKG_DIR}/lixteen-compute-cli"
+          if otool -L "${PKG_DIR}/lixteen-mcp-server" "${PKG_DIR}/lixteen-compute-cli" | grep -q "/opt/homebrew"; then
+            echo "[FAIL] Executable still links against /opt/homebrew!" >&2
+            exit 1
+          fi
+
+          echo "=== Bundling libngspice.0.dylib & transitive Homebrew dylibs into lib/ ==="
+          python3 - "${PKG_DIR}/lib" <<'PY'
+          import os, shutil, subprocess, sys
+          from pathlib import Path
+
+          lib_dir = Path(sys.argv[1])
+          root_dylib = Path("/opt/homebrew/lib/libngspice.0.dylib").resolve()
+          queue = [(root_dylib, "libngspice.0.dylib")]
+          copied = {}
+
+          while queue:
+              src, dest_name = queue.pop(0)
+              if dest_name in copied:
+                  continue
+              dst = lib_dir / dest_name
+              shutil.copy2(src, dst)
+              os.chmod(dst, 0o755)
+              copied[dest_name] = src
+              out = subprocess.check_output(["otool", "-L", str(dst)], text=True)
+              for line in out.splitlines()[1:]:
+                  dep = line.strip().split(" ")[0]
+                  if dep.startswith("/opt/homebrew/") or dep.startswith("@loader_path/"):
+                      if dep.startswith("@loader_path/"):
+                          dep_src = (src.parent / dep[len("@loader_path/"):]).resolve()
+                      else:
+                          dep_src = Path(dep).resolve()
+                      dep_base = Path(dep).name
+                      if dep_src.exists() and dep_base not in copied:
+                          queue.append((dep_src, dep_base))
+
+          for dest_name in copied:
+              dst = lib_dir / dest_name
+              subprocess.check_call(["install_name_tool", "-id", f"@loader_path/{dest_name}", str(dst)])
+              out = subprocess.check_output(["otool", "-L", str(dst)], text=True)
+              for line in out.splitlines()[1:]:
+                  dep = line.strip().split(" ")[0]
+                  if dep.startswith("/opt/homebrew/"):
+                      dep_base = Path(dep).name
+                      if dep_base in copied:
+                          subprocess.check_call(["install_name_tool", "-change", dep, f"@loader_path/{dep_base}", str(dst)])
+              subprocess.check_call(["codesign", "--force", "--sign", "-", str(dst)])
+
+          print(f"[OK] Bundled & relocated {len(copied)} dylibs: {sorted(copied.keys())}")
+          PY
+
+          codesign --force --sign - "${PKG_DIR}/lixteen-mcp-server"
+          codesign --force --sign - "${PKG_DIR}/lixteen-compute-cli"
+
+          echo "=== Verifying ZERO /opt/homebrew links remain in bundled lib/*.dylib ==="
+          if otool -L "${PKG_DIR}/lib/"*.dylib | grep -q "/opt/homebrew"; then
+            otool -L "${PKG_DIR}/lib/"*.dylib
+            echo "[FAIL] Bundled dylib still references /opt/homebrew!" >&2
+            exit 1
+          fi
+
+      - name: Run Full Portable Verification Suite (Using Bundled libngspice Only)
         if: ${{ (inputs.build_mode || 'standalone') == 'standalone' }}
         env:
           LIXTEEN_CRED_FILE: /tmp/lixteen_ci_cred_test.json
         run: |
-          BUILD_DIR="$PWD/Lixteen_Eda_Public/.local/build/macos-arm64-Release-core"
-          "${BUILD_DIR}/lixteen-mcp-server" --self-test
-          "${BUILD_DIR}/lixteen-compute-cli" selftest_posix
-          "${BUILD_DIR}/lixteen-compute-cli" ngspice
-          echo '{"is_differential":true,"target_ohms":90.0}' | "${BUILD_DIR}/lixteen-compute-cli" impedance
-          echo '{"board_w_mm":60,"board_h_mm":40,"power_w":2.0}' | "${BUILD_DIR}/lixteen-compute-cli" thermal
-          "${BUILD_DIR}/lixteen-compute-cli" si
-          "${BUILD_DIR}/lixteen-compute-cli" pi
-          "${BUILD_DIR}/lixteen-compute-cli" autoroute
+          set -euo pipefail
+          PKG_DIR="$PWD/dist/lixteen-eda-macos-arm64"
+          "${PKG_DIR}/lixteen-mcp-server" --self-test
+          "${PKG_DIR}/lixteen-compute-cli" selftest_posix
+          "${PKG_DIR}/lixteen-compute-cli" ngspice
+          echo '{"is_differential":true,"target_ohms":90.0}' | "${PKG_DIR}/lixteen-compute-cli" impedance
+          echo '{"board_w_mm":60,"board_h_mm":40,"power_w":2.0}' | "${PKG_DIR}/lixteen-compute-cli" thermal
+          "${PKG_DIR}/lixteen-compute-cli" si
+          "${PKG_DIR}/lixteen-compute-cli" pi
+          "${PKG_DIR}/lixteen-compute-cli" autoroute
+          tar -czf "$PWD/dist/lixteen-eda-macos-arm64.tar.gz" -C "$PWD/dist" lixteen-eda-macos-arm64
+          ls -lh "$PWD/dist/lixteen-eda-macos-arm64.tar.gz"
 
-      - name: Package macOS arm64 Verification Bundle
-        if: ${{ (inputs.build_mode || 'standalone') == 'standalone' }}
-        run: |
-          BUILD_DIR="$PWD/Lixteen_Eda_Public/.local/build/macos-arm64-Release-core"
-          mkdir -p dist/lixteen-eda-macos-arm64
-          cp -f "${BUILD_DIR}/lixteen-mcp-server" dist/lixteen-eda-macos-arm64/
-          cp -f "${BUILD_DIR}/lixteen-compute-cli" dist/lixteen-eda-macos-arm64/
-          cp -f macos/bridge_client.py dist/lixteen-eda-macos-arm64/
-          cp -f colab/Lixteen_EDA_Colab_Backend.ipynb dist/lixteen-eda-macos-arm64/
-          cp -f colab/server.py colab/start_colab_daemon.sh dist/lixteen-eda-macos-arm64/
-          tar -czf dist/lixteen-eda-macos-arm64.tar.gz -C dist lixteen-eda-macos-arm64
-
-      - name: Upload macOS arm64 Artifact
+      - name: Upload Portable macOS arm64 Artifact
         uses: actions/upload-artifact@v4
         with:
           name: lixteen-eda-macos-arm64-${{ inputs.build_mode || 'standalone' }}
