@@ -1,8 +1,75 @@
+diff --git a/engine/kicad/CMakeLists.txt b/engine/kicad/CMakeLists.txt
+index a204978..22525d4 100644
+--- a/engine/kicad/CMakeLists.txt
++++ b/engine/kicad/CMakeLists.txt
+@@ -1090,9 +1090,11 @@ if( WXWIDGETS_REQUESTED_TOOLKIT
+ elseif( UNIX AND NOT APPLE )
+     # Force the use of GTK3 on Linux
+     set( wxWidgets_CONFIG_OPTIONS ${wxWidgets_CONFIG_OPTIONS} "--toolkit=gtk3" )
+-else()
++elseif( WXPYTHON_TOOLKIT )
+     # Use the same toolkit as wxPython otherwise there will be a symbol conflict
+     set( wxWidgets_CONFIG_OPTIONS ${wxWidgets_CONFIG_OPTIONS} "--toolkit=${WXPYTHON_TOOLKIT}" )
++elseif( APPLE )
++    set( wxWidgets_CONFIG_OPTIONS ${wxWidgets_CONFIG_OPTIONS} "--toolkit=osx_cocoa" )
+ endif()
+ 
+ # Require the same wxWidgets version as is used by wxPython
+diff --git a/engine/kicad/common/lixteen_theme_bridge.cpp b/engine/kicad/common/lixteen_theme_bridge.cpp
+index 40e6521..4f230ee 100644
+--- a/engine/kicad/common/lixteen_theme_bridge.cpp
++++ b/engine/kicad/common/lixteen_theme_bridge.cpp
+@@ -747,8 +747,10 @@ public:
+ 
+     void ResetPendingQueue()
+     {
++#ifdef __WXMSW__
+         m_pendingCreateQueue.clear();
+         m_createFlushScheduled = false;
++#endif
+     }
+ 
+ private:
+diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
+index 385aa34..450fa4a 100644
+--- a/engine/kicad/kicad/CMakeLists.txt
++++ b/engine/kicad/kicad/CMakeLists.txt
+@@ -160,12 +160,21 @@ if( APPLE )
+     target_link_libraries( kicad
+         nlohmann_json
+         common
++        gal
++        common
+         pads_common
+         kicommon
+         core
++        lixteen_kicad_wb
++        lixteen_core
+         ${wxWidgets_LIBRARIES}
+         )
+ 
++    target_include_directories( kicad PRIVATE
++        "${CMAKE_SOURCE_DIR}/../../src/lixteen"
++        "${CMAKE_SOURCE_DIR}/../../src/lixteen/include"
++        )
++
+     set_target_properties( kicad-cli PROPERTIES
+         RUNTIME_OUTPUT_DIRECTORY ${OSX_BUNDLE_BUILD_BIN_DIR}
+         )
+@@ -173,6 +182,8 @@ if( APPLE )
+     target_link_libraries( kicad-cli
+         nlohmann_json
+         common
++        gal
++        common
+         pads_common
+         ${wxWidgets_LIBRARIES}
+         core
 diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
-index cbc0b01..666a427 100644
+index cbc0b01..590e3ce 100644
 --- a/src/lixteen/CMakeLists.txt
 +++ b/src/lixteen/CMakeLists.txt
-@@ -135,27 +135,47 @@ if(_lixteen_standalone)
+@@ -135,35 +135,68 @@ if(_lixteen_standalone)
              "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/kicad/thirdparty/nlohmann_json"
      )
      target_compile_definitions(lixteen_core PRIVATE JSON_HAS_FILESYSTEM=0)
@@ -69,11 +136,20 @@ index cbc0b01..666a427 100644
 -        set(_lixteen_standalone_ngspice_dll "${_lixteen_vcpkg_x64}/bin/ngspice.dll")
      endif()
  else()
-     find_package(unofficial-sqlite3 CONFIG REQUIRED)
-@@ -164,6 +184,13 @@ else()
+-    find_package(unofficial-sqlite3 CONFIG REQUIRED)
++    find_package(unofficial-sqlite3 CONFIG QUIET)
++    if(unofficial-sqlite3_FOUND)
++        set(_lx_sqlite3_target unofficial::sqlite3::sqlite3)
++    else()
++        find_package(SQLite3 REQUIRED)
++        set(_lx_sqlite3_target SQLite::SQLite3)
++    endif()
+     find_package(ZLIB REQUIRED)
+     target_compile_definitions(lixteen_core PRIVATE LIXTEEN_USE_KICAD_JSON_COMMON=1)
      target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_SQLITE3=1 LIXTEEN_HAS_ZLIB=1)
      target_include_directories(lixteen_core PUBLIC "${CMAKE_SOURCE_DIR}/include")
-     target_link_libraries(lixteen_core PUBLIC kicommon PRIVATE nlohmann_json unofficial::sqlite3::sqlite3 ZLIB::ZLIB)
+-    target_link_libraries(lixteen_core PUBLIC kicommon PRIVATE nlohmann_json unofficial::sqlite3::sqlite3 ZLIB::ZLIB)
++    target_link_libraries(lixteen_core PUBLIC kicommon PRIVATE nlohmann_json ${_lx_sqlite3_target} ZLIB::ZLIB)
 +    if(NOT WIN32)
 +        find_package(CURL QUIET)
 +        if(CURL_FOUND)
@@ -84,7 +160,7 @@ index cbc0b01..666a427 100644
      if(TARGET pcbcommon)
          target_link_libraries(pcbcommon PUBLIC lixteen_core)
      endif()
-@@ -171,6 +198,10 @@ endif()
+@@ -171,6 +204,10 @@ endif()
  
  if(WIN32)
      target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version)
@@ -95,7 +171,7 @@ index cbc0b01..666a427 100644
  endif()
  
  if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
-@@ -321,6 +352,27 @@ else()
+@@ -321,6 +358,27 @@ else()
      target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
  endif()
  target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
@@ -1171,10 +1247,10 @@ index 880840c..7acf79d 100644
  
 diff --git a/src/lixteen/compute_cli_main.cpp b/src/lixteen/compute_cli_main.cpp
 new file mode 100644
-index 0000000..4113f42
+index 0000000..b853cee
 --- /dev/null
 +++ b/src/lixteen/compute_cli_main.cpp
-@@ -0,0 +1,659 @@
+@@ -0,0 +1,668 @@
 +#include "lixteen/agent/agent_core.h"
 +#include "lixteen/agent/pcb_synthesis.h"
 +#include "lixteen/ai/ai_check_engine.h"
@@ -1194,6 +1270,9 @@ index 0000000..4113f42
 +#include <string>
 +#include <string_view>
 +#include <vector>
++#if !defined(_WIN32)
++#include <unistd.h>
++#endif
 +
 +namespace
 +{
@@ -1202,6 +1281,12 @@ index 0000000..4113f42
 +
 +json ReadStdinJson()
 +{
++#if !defined(_WIN32)
++    if (isatty(STDIN_FILENO))
++    {
++        return json::object();
++    }
++#endif
 +    std::ostringstream ss;
 +    ss << std::cin.rdbuf();
 +    const std::string raw = ss.str();
@@ -1834,6 +1919,610 @@ index 0000000..4113f42
 +    std::cerr << "Unknown command: " << cmd << "\n";
 +    return 2;
 +}
+diff --git a/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp b/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp
+index 669c0e9..271465f 100644
+--- a/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp
+@@ -291,152 +291,152 @@ LIXTEEN_LCSC_BROWSER_DIALOG::LIXTEEN_LCSC_BROWSER_DIALOG(wxWindow*
+         root->Add(m_batchCard, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
+     }
+ 
+-    // Row 3: Embedded Edge WebView2 Browser (shares process-wide ICoreWebView2Environment)
++    // Row 3: Embedded WebView Browser (Edge WebView2 on Windows, WKWebView on macOS)
+     {
+         bool created = false;
+ #if wxUSE_WEBVIEW
+-        if (wxWebView::IsBackendAvailable(wxWebViewBackendEdge))
++        bool syncReady = false;
++        m_webView = CreateLixteenWebView(this, Wx("about:blank"), &syncReady);
++        if (m_webView)
+         {
+-            wxWebViewConfiguration cfg = SharedLixteenWebView2Config();
+-            m_webView = wxWebView::New(cfg);
+-            if (m_webView && m_webView->Create(this, wxID_ANY, Wx("about:blank"),
+-                                               wxDefaultPosition, wxDefaultSize, wxNO_BORDER))
+-            {
+-                m_webView->EnableContextMenu(true);
+-                m_webView->EnableBrowserAcceleratorKeys(true);
+-                (void)m_webView->AddScriptMessageHandler(Wx("lxBatch"));
++            m_webView->EnableContextMenu(true);
++#if wxCHECK_VERSION(3, 3, 0)
++            m_webView->EnableBrowserAcceleratorKeys(true);
++#endif
++            (void)m_webView->AddScriptMessageHandler(Wx("lxBatch"));
+ 
+-                m_webView->Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent&) {
+-                    m_webViewReady = true;
+-                    if (m_closing || IsBeingDeleted())
+-                    {
+-                        CallAfter([this]() { finishSafeClose(); });
+-                        return;
+-                    }
+-                    if (m_webView) (void)m_webView->AddScriptMessageHandler(Wx("lxBatch"));
+-                    EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
+-                });
++            if (syncReady)
++            {
++                m_webViewReady = true;
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
++            }
++#ifdef wxEVT_WEBVIEW_CREATED
++            m_webView->Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent&) {
++                m_webViewReady = true;
++                if (m_closing || IsBeingDeleted())
++                {
++                    CallAfter([this]() { finishSafeClose(); });
++                    return;
++                }
++                if (m_webView) (void)m_webView->AddScriptMessageHandler(Wx("lxBatch"));
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
++            });
++#endif
+ 
+-                m_webView->Bind(wxEVT_WEBVIEW_ERROR, [this](wxWebViewEvent&) {
+-                    if (!m_webViewReady) m_webViewCreateFailed = true;
+-                    if (m_closing || IsBeingDeleted())
+-                    {
+-                        CallAfter([this]() { finishSafeClose(); });
+-                    }
+-                });
++            m_webView->Bind(wxEVT_WEBVIEW_ERROR, [this](wxWebViewEvent&) {
++                if (!m_webViewReady) m_webViewCreateFailed = true;
++                if (m_closing || IsBeingDeleted())
++                {
++                    CallAfter([this]() { finishSafeClose(); });
++                }
++            });
+ 
+-                m_webView->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, [this](wxWebViewEvent& ev) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted() ||
+-                        !m_webView || ev.GetMessageHandler() != Wx("lxBatch"))
++            m_webView->Bind(wxEVT_WEBVIEW_SCRIPT_MESSAGE_RECEIVED, [this](wxWebViewEvent& ev) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted() ||
++                    !m_webView || ev.GetMessageHandler() != Wx("lxBatch"))
++                {
++                    return;
++                }
++                if (!IsTrustedLcscOriginUrl(SafeUtf8(m_webView->GetCurrentURL()))) return;
++                const std::string raw = TrimAscii(SafeUtf8(ev.GetString()));
++                if (raw.empty()) return;
++                try
++                {
++                    auto j = nlohmann::json::parse(raw);
++                    if (j.is_string()) j = nlohmann::json::parse(j.get<std::string>());
++                    if (!j.is_object()) return;
++                    const std::string action = j.value("action", std::string());
++                    if (action == "toggle")
+                     {
+-                        return;
++                        const std::string code    = library::ExtractLcscCodeFromInput(j.value("code", std::string()));
++                        const bool        checked = j.value("checked", true);
++                        if (!code.empty())
++                        {
++                            toggleBatchCode(code, true, checked);
++                        }
+                     }
+-                    if (!IsTrustedLcscOriginUrl(SafeUtf8(m_webView->GetCurrentURL()))) return;
+-                    const std::string raw = TrimAscii(SafeUtf8(ev.GetString()));
+-                    if (raw.empty()) return;
+-                    try
++                    else if (action == "probe")
+                     {
+-                        auto j = nlohmann::json::parse(raw);
+-                        if (j.is_string()) j = nlohmann::json::parse(j.get<std::string>());
+-                        if (!j.is_object()) return;
+-                        const std::string action = j.value("action", std::string());
+-                        if (action == "toggle")
++                        const std::string code   = j.value("code", std::string());
++                        const std::string title  = j.value("title", std::string());
++                        const std::string pdfRaw = j.value("pdf", std::string());
++                        const std::string pdf    = IsSafeExternalWebUrl(pdfRaw) ? pdfRaw : std::string();
++                        if (!code.empty())
+                         {
+-                            const std::string code    = library::ExtractLcscCodeFromInput(j.value("code", std::string()));
+-                            const bool        checked = j.value("checked", true);
+-                            if (!code.empty())
+-                            {
+-                                toggleBatchCode(code, true, checked);
+-                            }
++                            setDetectedProduct(code, title, pdf);
+                         }
+-                        else if (action == "probe")
++                        else if (!pdf.empty() && m_detectedPdfUrl.empty())
+                         {
+-                            const std::string code   = j.value("code", std::string());
+-                            const std::string title  = j.value("title", std::string());
+-                            const std::string pdfRaw = j.value("pdf", std::string());
+-                            const std::string pdf    = IsSafeExternalWebUrl(pdfRaw) ? pdfRaw : std::string();
+-                            if (!code.empty())
+-                            {
+-                                setDetectedProduct(code, title, pdf);
+-                            }
+-                            else if (!pdf.empty() && m_detectedPdfUrl.empty())
+-                            {
+-                                m_detectedPdfUrl = pdf;
+-                                if (m_viewPdfBtn && !m_busy.load()) m_viewPdfBtn->Enable(true);
+-                            }
++                            m_detectedPdfUrl = pdf;
++                            if (m_viewPdfBtn && !m_busy.load()) m_viewPdfBtn->Enable(true);
+                         }
+                     }
+-                    catch (...) {}
+-                });
+-
+-                m_webView->Bind(wxEVT_WEBVIEW_NAVIGATING, [this](wxWebViewEvent& ev) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted())
+-                    {
+-                        ev.Veto();
+-                        return;
+-                    }
+-                    const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
+-                    if (!IsAllowedLcscWebViewNavigation(targetUrl))
+-                    {
+-                        ev.Veto();
+-                        setStatus(Wx("已阻止不安全链接跳转"), true);
+-                    }
+-                });
++                }
++                catch (...) {}
++            });
+ 
+-                m_webView->Bind(wxEVT_WEBVIEW_NEWWINDOW, [this](wxWebViewEvent& ev) {
+-                    // Always veto WebView2's native popup creation first so wxWebViewEdgeImpl
+-                    // never allocates an orphaned childWebView with an uncompleted COM deferral.
++            m_webView->Bind(wxEVT_WEBVIEW_NAVIGATING, [this](wxWebViewEvent& ev) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted())
++                {
++                    ev.Veto();
++                    return;
++                }
++                const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
++                if (!IsAllowedLcscWebViewNavigation(targetUrl))
++                {
+                     ev.Veto();
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++                    setStatus(Wx("已阻止不安全链接跳转"), true);
++                }
++            });
+ 
+-                    const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
+-                    if (targetUrl.empty() || !IsSafeExternalWebUrl(targetUrl))
+-                    {
+-                        return;
+-                    }
+-                    if (LooksLikePdfUrl(targetUrl))
++            m_webView->Bind(wxEVT_WEBVIEW_NEWWINDOW, [this](wxWebViewEvent& ev) {
++                // Always veto WebView2's native popup creation first so wxWebViewEdgeImpl
++                // never allocates an orphaned childWebView with an uncompleted COM deferral.
++                ev.Veto();
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++
++                const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
++                if (targetUrl.empty() || !IsSafeExternalWebUrl(targetUrl))
++                {
++                    return;
++                }
++                if (LooksLikePdfUrl(targetUrl))
++                {
++                    // CRITICAL: Never invoke ShowModal() synchronously inside WebView2's
++                    // OnNewWindowRequested COM callback (causes re-entrancy crash).
++                    const std::string titleCopy = m_detectedTitle;
++                    PostToUiIfAlive(m_uiAlive, this, [targetUrl, titleCopy](LIXTEEN_LCSC_BROWSER_DIALOG* self) {
++                        self->openPdfModalSafe(targetUrl, titleCopy);
++                    });
++                    return;
++                }
++                // Defer in-place navigation until OnNewWindowRequested returns S_OK.
++                PostToUiIfAlive(m_uiAlive, this, [targetUrl](LIXTEEN_LCSC_BROWSER_DIALOG* self) {
++                    if (!self->m_closing && self->m_webView)
+                     {
+-                        // CRITICAL: Never invoke ShowModal() synchronously inside WebView2's
+-                        // OnNewWindowRequested COM callback (causes re-entrancy crash).
+-                        const std::string titleCopy = m_detectedTitle;
+-                        PostToUiIfAlive(m_uiAlive, this, [targetUrl, titleCopy](LIXTEEN_LCSC_BROWSER_DIALOG* self) {
+-                            self->openPdfModalSafe(targetUrl, titleCopy);
+-                        });
+-                        return;
++                        self->m_webView->LoadURL(Wx(targetUrl));
+                     }
+-                    // Defer in-place navigation until OnNewWindowRequested returns S_OK.
+-                    PostToUiIfAlive(m_uiAlive, this, [targetUrl](LIXTEEN_LCSC_BROWSER_DIALOG* self) {
+-                        if (!self->m_closing && self->m_webView)
+-                        {
+-                            self->m_webView->LoadURL(Wx(targetUrl));
+-                        }
+-                    });
+                 });
++            });
+ 
+-                m_webView->Bind(wxEVT_WEBVIEW_NAVIGATED, [this](wxWebViewEvent&) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
+-                    probeActivePageForLcscCode();
+-                    injectBatchCheckboxesJs();
+-                });
+-                m_webView->Bind(wxEVT_WEBVIEW_TITLE_CHANGED, [this](wxWebViewEvent&) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
+-                    probeActivePageForLcscCode();
+-                });
+-                m_webView->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent&) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
+-                    EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
+-                    probeActivePageForLcscCode();
+-                    injectBatchCheckboxesJs();
+-                });
++            m_webView->Bind(wxEVT_WEBVIEW_NAVIGATED, [this](wxWebViewEvent&) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++                probeActivePageForLcscCode();
++                injectBatchCheckboxesJs();
++            });
++            m_webView->Bind(wxEVT_WEBVIEW_TITLE_CHANGED, [this](wxWebViewEvent&) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++                probeActivePageForLcscCode();
++            });
++            m_webView->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent&) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
++                probeActivePageForLcscCode();
++                injectBatchCheckboxesJs();
++            });
+ 
+-                root->Add(m_webView, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
+-                created = true;
+-            }
+-            else if (m_webView)
+-            {
+-                m_webView->Destroy();
+-                m_webView = nullptr;
+-            }
++            root->Add(m_webView, 1, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(8));
++            created = true;
+         }
+ #endif
+         if (!created)
+@@ -444,7 +444,7 @@ LIXTEEN_LCSC_BROWSER_DIALOG::LIXTEEN_LCSC_BROWSER_DIALOG(wxWindow*
+             m_webViewCreateFailed = true;
+             m_fallbackLbl = new wxStaticText(
+                 this, wxID_ANY,
+-                Wx("未检测到 Edge WebView2 运行时，请点击右上角「编号直导」使用内置立创检索与导入。"),
++                Wx("未检测到内置 WebView 运行时，请点击右上角「编号直导」使用内置立创检索与导入。"),
+                 wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
+             root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
+         }
+diff --git a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
+index 85a06ce..1bafd27 100644
+--- a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
+@@ -167,78 +167,78 @@ LIXTEEN_PDF_VIEWER_DIALOG::LIXTEEN_PDF_VIEWER_DIALOG(wxWindow*               aPa
+         root->Add(bar, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(10));
+     }
+ 
+-    // Embedded Edge WebView2 PDF Canvas (reuses process-wide shared WebView2 environment)
++    // Embedded WebView PDF Canvas (Edge WebView2 on Windows, WKWebView on macOS)
+     {
+         bool created = false;
+ #if wxUSE_WEBVIEW
+-        if (wxWebView::IsBackendAvailable(wxWebViewBackendEdge))
++        bool syncReady = false;
++        m_webView = CreateLixteenWebView(this, wxString::FromUTF8("about:blank"), &syncReady);
++        if (m_webView)
+         {
+-            wxWebViewConfiguration cfg = SharedLixteenWebView2Config();
+-            m_webView = wxWebView::New(cfg);
+-            if (m_webView && m_webView->Create(this, wxID_ANY, wxString::FromUTF8("about:blank"),
+-                                               wxDefaultPosition, wxDefaultSize, wxNO_BORDER))
+-            {
+-                m_webView->EnableContextMenu(true);
+-                m_webView->EnableBrowserAcceleratorKeys(true);
+-                m_webView->Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent&) {
+-                    m_webViewReady = true;
+-                    if (m_closing || IsBeingDeleted())
+-                    {
+-                        CallAfter([this]() { finishSafeClose(); });
+-                        return;
+-                    }
+-                    EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
+-                });
+-                m_webView->Bind(wxEVT_WEBVIEW_NAVIGATING, [this](wxWebViewEvent& ev) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted())
+-                    {
+-                        ev.Veto();
+-                        return;
+-                    }
+-                    const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
+-                    if (!IsAllowedPdfWebViewUrl(targetUrl, !m_cachedLocalPath.empty()))
+-                    {
+-                        ev.Veto();
+-                        setStatus(Wx("已阻止不安全链接或文件访问"), true);
+-                    }
+-                });
+-                m_webView->Bind(wxEVT_WEBVIEW_NEWWINDOW, [this](wxWebViewEvent& ev) {
+-                    const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
+-                    ev.Veto();
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
+-                    if (IsSafeExternalWebUrl(targetUrl))
+-                    {
+-                        // Defer navigation out of WebView2's synchronous OnNewWindowRequested COM callback
+-                        PostToUiIfAlive(m_uiAlive, this, [targetUrl](LIXTEEN_PDF_VIEWER_DIALOG* self) {
+-                            if (!self->m_closing && self->m_webView)
+-                            {
+-                                self->m_webView->LoadURL(Wx(targetUrl));
+-                            }
+-                        });
+-                    }
+-                });
+-                m_webView->Bind(wxEVT_WEBVIEW_ERROR, [this](wxWebViewEvent& ev) {
+-                    if (!m_webViewReady) m_webViewCreateFailed = true;
+-                    if (m_closing || IsBeingDeleted())
+-                    {
+-                        CallAfter([this]() { finishSafeClose(); });
+-                        return;
+-                    }
+-                    setStatus(Wx("页面加载异常，可点击右上角「外部打开」查看：" + SafeUtf8(ev.GetString())), true);
+-                });
+-                m_webView->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent&) {
+-                    if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
+-                    EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
+-                    setStatus(Wx("已加载规格书（按 Ctrl+F 可页内检索引脚与参数）"));
+-                });
+-                root->Add(m_webView, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
+-                created = true;
+-            }
+-            else if (m_webView)
++            m_webView->EnableContextMenu(true);
++#if wxCHECK_VERSION(3, 3, 0)
++            m_webView->EnableBrowserAcceleratorKeys(true);
++#endif
++            if (syncReady)
+             {
+-                m_webView->Destroy();
+-                m_webView = nullptr;
++                m_webViewReady = true;
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
+             }
++#ifdef wxEVT_WEBVIEW_CREATED
++            m_webView->Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent&) {
++                m_webViewReady = true;
++                if (m_closing || IsBeingDeleted())
++                {
++                    CallAfter([this]() { finishSafeClose(); });
++                    return;
++                }
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
++            });
++#endif
++            m_webView->Bind(wxEVT_WEBVIEW_NAVIGATING, [this](wxWebViewEvent& ev) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted())
++                {
++                    ev.Veto();
++                    return;
++                }
++                const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
++                if (!IsAllowedPdfWebViewUrl(targetUrl, !m_cachedLocalPath.empty()))
++                {
++                    ev.Veto();
++                    setStatus(Wx("已阻止不安全链接或文件访问"), true);
++                }
++            });
++            m_webView->Bind(wxEVT_WEBVIEW_NEWWINDOW, [this](wxWebViewEvent& ev) {
++                const std::string targetUrl = TrimAscii(SafeUtf8(ev.GetURL()));
++                ev.Veto();
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++                if (IsSafeExternalWebUrl(targetUrl))
++                {
++                    // Defer navigation out of WebView2's synchronous OnNewWindowRequested COM callback
++                    PostToUiIfAlive(m_uiAlive, this, [targetUrl](LIXTEEN_PDF_VIEWER_DIALOG* self) {
++                        if (!self->m_closing && self->m_webView)
++                        {
++                            self->m_webView->LoadURL(Wx(targetUrl));
++                        }
++                    });
++                }
++            });
++            m_webView->Bind(wxEVT_WEBVIEW_ERROR, [this](wxWebViewEvent& ev) {
++                if (!m_webViewReady) m_webViewCreateFailed = true;
++                if (m_closing || IsBeingDeleted())
++                {
++                    CallAfter([this]() { finishSafeClose(); });
++                    return;
++                }
++                setStatus(Wx("页面加载异常，可点击右上角「外部打开」查看：" + SafeUtf8(ev.GetString())), true);
++            });
++            m_webView->Bind(wxEVT_WEBVIEW_LOADED, [this](wxWebViewEvent&) {
++                if (m_closing || !m_uiAlive || !m_uiAlive->IsAlive() || IsBeingDeleted()) return;
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
++                setStatus(Wx("已加载规格书（按 Cmd/Ctrl+F 可页内检索引脚与参数）"));
++            });
++            root->Add(m_webView, 1, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(10));
++            created = true;
+         }
+ #endif
+         if (!created)
+@@ -246,7 +246,7 @@ LIXTEEN_PDF_VIEWER_DIALOG::LIXTEEN_PDF_VIEWER_DIALOG(wxWindow*               aPa
+             m_webViewCreateFailed = true;
+             m_fallbackLbl = new wxStaticText(
+                 this, wxID_ANY,
+-                Wx("当前系统未检测到 Microsoft Edge WebView2 运行时，无法内嵌渲染 PDF。\n请点击上方「外部打开」使用系统默认阅读器查看。"),
++                Wx("当前系统未检测到内置 WebView 运行时，无法内嵌渲染 PDF。\n请点击上方「外部打开」使用系统默认阅读器查看。"),
+                 wxDefaultPosition, wxDefaultSize, wxALIGN_CENTRE_HORIZONTAL);
+             root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
+         }
+diff --git a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
+index 039ffee..a805798 100644
+--- a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
++++ b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
+@@ -1912,6 +1912,9 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
+             ::SetParent(hwnd, targetParent);
+         }
+     }
++#elif defined(__WXOSX__)
++    // Top-level wxFrame cannot be reparented into a child NSView on Cocoa.
++    aPcbPlayer->SetEmbeddedInWorkbench(false, nullptr);
+ #else
+     if (aPcbPlayer->GetParent() != m_pcbEmbedSlot)
+     {
+@@ -1949,6 +1952,9 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
+ {
+     if (aPcbPlayer && aRestoreTab)
+     {
++#ifdef __WXOSX__
++        aPcbPlayer->SetEmbeddedInWorkbench(false, nullptr);
++#else
+         aPcbPlayer->SetEmbeddedInWorkbench(true, aRestoreTab);
+ #ifdef __WXMSW__
+         if (HWND hwnd = static_cast<HWND>(aPcbPlayer->GetHWND());
+@@ -1965,6 +1971,7 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
+         {
+             aPcbPlayer->Reparent(aRestoreTab);
+         }
++#endif
+ #endif
+     }
+     m_attachedPcbPlayer = nullptr;
+diff --git a/src/lixteen/kicad_wb/lixteen_webview_shared.h b/src/lixteen/kicad_wb/lixteen_webview_shared.h
+index 588d55f..124a815 100644
+--- a/src/lixteen/kicad_wb/lixteen_webview_shared.h
++++ b/src/lixteen/kicad_wb/lixteen_webview_shared.h
+@@ -34,6 +34,7 @@ inline wxString ResolveLixteenWebViewUserDataDir()
+ 
+ #if wxUSE_WEBVIEW
+ 
++#if defined(__WXMSW__) && wxCHECK_VERSION(3, 3, 0)
+ namespace detail
+ {
+ 
+@@ -68,6 +69,55 @@ inline void ResetSharedLixteenWebView2Config()
+ {
+     detail::SharedWebView2ConfigSlot().reset();
+ }
++#else
++inline void ResetSharedLixteenWebView2Config() {}
++#endif
++
++/// Creates a platform-appropriate embedded wxWebView:
++/// - Windows (wx >= 3.3): Edge WebView2 with shared configuration (async wxEVT_WEBVIEW_CREATED).
++/// - macOS / POSIX: native WKWebView / WebKit via wxWebViewBackendDefault (synchronously ready).
++inline wxWebView* CreateLixteenWebView(wxWindow* aParent,
++                                       const wxString& aInitialUrl,
++                                       bool* aOutSyncReady = nullptr)
++{
++    if (aOutSyncReady)
++    {
++        *aOutSyncReady = false;
++    }
++#if defined(__WXMSW__) && wxCHECK_VERSION(3, 3, 0)
++    if (wxWebView::IsBackendAvailable(wxWebViewBackendEdge))
++    {
++        wxWebViewConfiguration cfg = SharedLixteenWebView2Config();
++        wxWebView* wv = wxWebView::New(cfg);
++        if (wv && wv->Create(aParent, wxID_ANY, aInitialUrl,
++                             wxDefaultPosition, wxDefaultSize, wxNO_BORDER))
++        {
++            return wv;
++        }
++        if (wv)
++        {
++            wv->Destroy();
++        }
++    }
++    return nullptr;
++#else
++    const wxString backend = wxWebView::IsBackendAvailable(wxWebViewBackendWebKit)
++                                 ? wxString(wxWebViewBackendWebKit)
++                                 : wxString(wxWebViewBackendDefault);
++    if (!wxWebView::IsBackendAvailable(backend))
++    {
++        return nullptr;
++    }
++    wxWebView* wv = wxWebView::New(aParent, wxID_ANY, aInitialUrl,
++                                   wxDefaultPosition, wxDefaultSize,
++                                   backend, wxNO_BORDER);
++    if (wv && aOutSyncReady)
++    {
++        *aOutSyncReady = true;
++    }
++    return wv;
++#endif
++}
+ 
+ /// Enables Edge WebView2 password autosave, autofill, and preferred color scheme on a created wxWebView.
+ inline void EnableLixteenWebView2PasswordPersistence(wxWebView* aWebView, bool aDarkMode = false)
+@@ -129,9 +179,11 @@ inline bool ExecuteWebView2ScriptFireAndForget(wxWebView* aWebView, const wxStri
+     auto* core = static_cast<ICoreWebView2*>(aWebView->GetNativeBackend());
+     if (!core) return false;
+     return SUCCEEDED(core->ExecuteScript(aScript.wc_str(), nullptr));
+-#else
++#elif wxCHECK_VERSION(3, 1, 6)
+     aWebView->RunScriptAsync(aScript);
+     return true;
++#else
++    return aWebView->RunScript(aScript);
+ #endif
+ }
+ 
+diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
+index c0763f5..01b6e5e 100644
+--- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
++++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
+@@ -1301,7 +1301,15 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+ 
+ bool LIXTEEN_WORKBENCH_HOST::ShouldEmbedFrame(FRAME_T aFrameType) const
+ {
++#ifdef __WXOSX__
++    // On macOS (wxOSX/Cocoa), reparenting a top-level wxFrame (NSWindow) into a child wxPanel
++    // is unsupported by AppKit and breaks wxGLCanvas / AUI hit-testing. Keep schematic & PCB
++    // editors as full native macOS windows linked to the Lixteen workbench via KIWAY.
++    (void)aFrameType;
++    return false;
++#else
+     return aFrameType == FRAME_SCH || aFrameType == FRAME_PCB_EDITOR;
++#endif
+ }
+ 
+ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
+@@ -1435,6 +1443,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+ 
+ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
+ {
++    if (!ShouldEmbedFrame(aFrameType))
++    {
++        if (aPlayer)
++        {
++            LixteenApplyWindowChromeTheme(aPlayer);
++            if (!aPlayer->IsShown())
++            {
++                aPlayer->Show(true);
++            }
++            aPlayer->Raise();
++            aPlayer->SetFocus();
++        }
++        SyncWorkbenchTitle();
++        SyncToolbarChromeState();
++        return;
++    }
++
+     if (!m_notebook)
+     {
+         return;
 diff --git a/src/lixteen/library/lcsc_easyeda_converter.cpp b/src/lixteen/library/lcsc_easyeda_converter.cpp
 index 49622ed..75f3a92 100644
 --- a/src/lixteen/library/lcsc_easyeda_converter.cpp
