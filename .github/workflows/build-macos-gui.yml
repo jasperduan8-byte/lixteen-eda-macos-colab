@@ -119,7 +119,7 @@ jobs:
                 -DKICAD_SCRIPTING_WXPYTHON=OFF \
                 -DKICAD_USE_SENTRY=OFF \
                 -DKICAD_UPDATE_CHECK=OFF \
-                -DKICAD_IPC_API=ON \
+                -DKICAD_IPC_API=OFF \
                 -DKICAD_BUILD_I18N=ON \
                 -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=ON \
                 -DKICAD_OSX_CODESIGN=OFF
