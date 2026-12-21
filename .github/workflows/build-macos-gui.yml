@@ -8,13 +8,21 @@ on:
         required: true
         default: "v1.0.22-macos-gui-arm64"
         type: string
+      runner:
+        description: "GitHub Actions macOS arm64 runner label"
+        required: false
+        default: "macos-15"
+        type: choice
+        options:
+          - macos-15
+          - macos-latest
 
 permissions:
   contents: write
 
 jobs:
   build-macos-gui-arm64:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 180
     steps:
       - name: Checkout macOS + Colab Kit
