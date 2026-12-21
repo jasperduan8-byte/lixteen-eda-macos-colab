@@ -1,5 +1,5 @@
 diff --git a/engine/kicad/CMakeLists.txt b/engine/kicad/CMakeLists.txt
-index a204978..22525d4 100644
+index a204978a..22525d43 100644
 --- a/engine/kicad/CMakeLists.txt
 +++ b/engine/kicad/CMakeLists.txt
 @@ -1090,9 +1090,11 @@ if( WXWIDGETS_REQUESTED_TOOLKIT
@@ -16,10 +16,10 @@ index a204978..22525d4 100644
  
  # Require the same wxWidgets version as is used by wxPython
 diff --git a/engine/kicad/common/lixteen_theme_bridge.cpp b/engine/kicad/common/lixteen_theme_bridge.cpp
-index 40e6521..4f230ee 100644
+index 38333682..67135f28 100644
 --- a/engine/kicad/common/lixteen_theme_bridge.cpp
 +++ b/engine/kicad/common/lixteen_theme_bridge.cpp
-@@ -747,8 +747,10 @@ public:
+@@ -814,8 +814,10 @@ public:
  
      void ResetPendingQueue()
      {
@@ -31,7 +31,7 @@ index 40e6521..4f230ee 100644
  
  private:
 diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
-index 385aa34..450fa4a 100644
+index 385aa340..450fa4a9 100644
 --- a/engine/kicad/kicad/CMakeLists.txt
 +++ b/engine/kicad/kicad/CMakeLists.txt
 @@ -160,12 +160,21 @@ if( APPLE )
@@ -65,11 +65,28 @@ index 385aa34..450fa4a 100644
          pads_common
          ${wxWidgets_LIBRARIES}
          core
+diff --git a/engine/kicad/pcbnew/pcb_edit_frame.h b/engine/kicad/pcbnew/pcb_edit_frame.h
+index 524c17aa..906c8574 100644
+--- a/engine/kicad/pcbnew/pcb_edit_frame.h
++++ b/engine/kicad/pcbnew/pcb_edit_frame.h
+@@ -63,10 +63,11 @@ class DIALOG_BOARD_SETUP;
+ class PCB_DESIGN_BLOCK_PANE;
+ class WX_INFOBAR;
+ 
++#include <lixteen/sch/sch_titleblock_engine.h>
++
+ #ifdef KICAD_IPC_API
+ class KICAD_API_SERVER;
+ class API_HANDLER_PCB;
+-#include <lixteen/sch/sch_titleblock_engine.h>
+ class API_HANDLER_COMMON;
+ #endif
+ 
 diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
-index cbc0b01..590e3ce 100644
+index 8cba1039..f4b9a9c2 100644
 --- a/src/lixteen/CMakeLists.txt
 +++ b/src/lixteen/CMakeLists.txt
-@@ -135,35 +135,68 @@ if(_lixteen_standalone)
+@@ -150,35 +150,68 @@ if(_lixteen_standalone)
              "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/kicad/thirdparty/nlohmann_json"
      )
      target_compile_definitions(lixteen_core PRIVATE JSON_HAS_FILESYSTEM=0)
@@ -160,7 +177,7 @@ index cbc0b01..590e3ce 100644
      if(TARGET pcbcommon)
          target_link_libraries(pcbcommon PUBLIC lixteen_core)
      endif()
-@@ -171,6 +204,10 @@ endif()
+@@ -186,6 +219,10 @@ endif()
  
  if(WIN32)
      target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version)
@@ -171,7 +188,7 @@ index cbc0b01..590e3ce 100644
  endif()
  
  if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
-@@ -321,6 +358,27 @@ else()
+@@ -350,6 +387,27 @@ else()
      target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
  endif()
  target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
@@ -200,7 +217,7 @@ index cbc0b01..590e3ce 100644
      add_custom_command(TARGET lixteen_mcp_server POST_BUILD
          COMMAND ${CMAKE_COMMAND} -E copy_if_different
 diff --git a/src/lixteen/agent/agent_mcp_ipc.cpp b/src/lixteen/agent/agent_mcp_ipc.cpp
-index 7ec2574..780b1cf 100644
+index 7ec2574a..780b1cf3 100644
 --- a/src/lixteen/agent/agent_mcp_ipc.cpp
 +++ b/src/lixteen/agent/agent_mcp_ipc.cpp
 @@ -28,6 +28,15 @@
@@ -568,7 +585,7 @@ index 7ec2574..780b1cf 100644
  }
  
 diff --git a/src/lixteen/ai/ai_check_engine.cpp b/src/lixteen/ai/ai_check_engine.cpp
-index 501229f..c24c309 100644
+index 501229ff..c24c309e 100644
 --- a/src/lixteen/ai/ai_check_engine.cpp
 +++ b/src/lixteen/ai/ai_check_engine.cpp
 @@ -48,6 +48,8 @@
@@ -723,7 +740,7 @@ index 501229f..c24c309 100644
      if (cancel_flag && cancel_flag->load())
      {
 diff --git a/src/lixteen/ai/ai_cli_runner.cpp b/src/lixteen/ai/ai_cli_runner.cpp
-index d3627d5..b5e64c4 100644
+index d3627d52..b5e64c4f 100644
 --- a/src/lixteen/ai/ai_cli_runner.cpp
 +++ b/src/lixteen/ai/ai_cli_runner.cpp
 @@ -127,7 +127,8 @@ AgyCliCapabilities ProbeAntigravityCliCapabilities(std::string_view cli_path_utf
@@ -737,7 +754,7 @@ index d3627d5..b5e64c4 100644
  
      static std::mutex s_capMutex;
 diff --git a/src/lixteen/ai/ai_codex_cli_runner.cpp b/src/lixteen/ai/ai_codex_cli_runner.cpp
-index e4e586a..69a3e1e 100644
+index e4e586ab..69a3e1e3 100644
 --- a/src/lixteen/ai/ai_codex_cli_runner.cpp
 +++ b/src/lixteen/ai/ai_codex_cli_runner.cpp
 @@ -147,7 +147,8 @@ CodexCliCapabilities ProbeCodexCliCapabilities(std::string_view cli_path_utf8)
@@ -751,7 +768,7 @@ index e4e586a..69a3e1e 100644
  
      static std::mutex s_codexCapMutex;
 diff --git a/src/lixteen/ai/ai_credential_store.cpp b/src/lixteen/ai/ai_credential_store.cpp
-index 880840c..7acf79d 100644
+index 880840c7..7acf79db 100644
 --- a/src/lixteen/ai/ai_credential_store.cpp
 +++ b/src/lixteen/ai/ai_credential_store.cpp
 @@ -7,6 +7,15 @@
@@ -1247,7 +1264,7 @@ index 880840c..7acf79d 100644
  
 diff --git a/src/lixteen/compute_cli_main.cpp b/src/lixteen/compute_cli_main.cpp
 new file mode 100644
-index 0000000..b853cee
+index 00000000..b853cee2
 --- /dev/null
 +++ b/src/lixteen/compute_cli_main.cpp
 @@ -0,0 +1,668 @@
@@ -1919,8 +1936,68 @@ index 0000000..b853cee
 +    std::cerr << "Unknown command: " << cmd << "\n";
 +    return 2;
 +}
+diff --git a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
+index 3a81a818..66f63c60 100644
+--- a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
+@@ -169,20 +169,29 @@ LIXTEEN_HELP_CENTER_DIALOG::LIXTEEN_HELP_CENTER_DIALOG(wxWindow*               a
+     m_headerCard->SetSizer(hdrRow);
+     root->Add(m_headerCard, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
+ 
+-    // Embedded Edge WebView2 Interactive Help App (100% offline local file)
++    // Embedded WebView Interactive Help App (Edge WebView2 on Windows, WKWebView on macOS)
+     bool webViewCreated = false;
+ #if wxUSE_WEBVIEW
+-    if (!m_helpHtmlPath.empty() && wxWebView::IsBackendAvailable(wxWebViewBackendEdge))
++    if (!m_helpHtmlPath.empty())
+     {
+-        wxWebViewConfiguration cfg = SharedLixteenWebView2Config();
+-        m_webView = wxWebView::New(cfg);
+-        if (m_webView && m_webView->Create(this, wxID_ANY, Wx("about:blank"),
+-                                           wxDefaultPosition, wxDefaultSize, wxNO_BORDER))
++        bool syncReady = false;
++        m_webView = CreateLixteenWebView(this, Wx("about:blank"), &syncReady);
++        if (m_webView)
+         {
+             m_webView->EnableContextMenu(false);
++#if wxCHECK_VERSION(3, 3, 0)
+             m_webView->EnableBrowserAcceleratorKeys(true);
++#endif
+             (void)m_webView->AddScriptMessageHandler(Wx("lixteenHelp"));
+ 
++            if (syncReady)
++            {
++                m_webViewReady = true;
++                EnableLixteenWebView2PasswordPersistence(m_webView, m_themeMode == LIXTEEN_THEME_MODE::DARK);
++                const std::string url = EncodeLocalFilePathToFileUrl(m_helpHtmlPath);
++                m_webView->LoadURL(Wx(url));
++            }
++#ifdef wxEVT_WEBVIEW_CREATED
+             m_webView->Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent&) {
+                 m_webViewReady = true;
+                 if (m_closing || IsBeingDeleted())
+@@ -198,6 +207,7 @@ LIXTEEN_HELP_CENTER_DIALOG::LIXTEEN_HELP_CENTER_DIALOG(wxWindow*               a
+                     m_webView->LoadURL(Wx(url));
+                 }
+             });
++#endif
+ 
+             m_webView->Bind(wxEVT_WEBVIEW_ERROR, [this](wxWebViewEvent&) {
+                 if (!m_webViewReady) m_webViewCreateFailed = true;
+@@ -258,11 +268,6 @@ LIXTEEN_HELP_CENTER_DIALOG::LIXTEEN_HELP_CENTER_DIALOG(wxWindow*               a
+             root->Add(m_webView, 1, wxEXPAND | wxALL, FromDIP(10));
+             webViewCreated = true;
+         }
+-        else if (m_webView)
+-        {
+-            m_webView->Destroy();
+-            m_webView = nullptr;
+-        }
+     }
+ #endif
+ 
 diff --git a/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp b/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp
-index 669c0e9..271465f 100644
+index 43baf63c..b886f506 100644
 --- a/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_lcsc_browser_dialog.cpp
 @@ -291,152 +291,152 @@ LIXTEEN_LCSC_BROWSER_DIALOG::LIXTEEN_LCSC_BROWSER_DIALOG(wxWindow*
@@ -2209,10 +2286,10 @@ index 669c0e9..271465f 100644
              root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
          }
 diff --git a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
-index 85a06ce..1bafd27 100644
+index a35268cd..7a5b4f10 100644
 --- a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
-@@ -167,78 +167,78 @@ LIXTEEN_PDF_VIEWER_DIALOG::LIXTEEN_PDF_VIEWER_DIALOG(wxWindow*               aPa
+@@ -164,78 +164,78 @@ LIXTEEN_PDF_VIEWER_DIALOG::LIXTEEN_PDF_VIEWER_DIALOG(wxWindow*               aPa
          root->Add(bar, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP | wxBOTTOM, FromDIP(10));
      }
  
@@ -2357,7 +2434,7 @@ index 85a06ce..1bafd27 100644
          }
  #endif
          if (!created)
-@@ -246,7 +246,7 @@ LIXTEEN_PDF_VIEWER_DIALOG::LIXTEEN_PDF_VIEWER_DIALOG(wxWindow*               aPa
+@@ -243,7 +243,7 @@ LIXTEEN_PDF_VIEWER_DIALOG::LIXTEEN_PDF_VIEWER_DIALOG(wxWindow*               aPa
              m_webViewCreateFailed = true;
              m_fallbackLbl = new wxStaticText(
                  this, wxID_ANY,
@@ -2367,7 +2444,7 @@ index 85a06ce..1bafd27 100644
              root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
          }
 diff --git a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
-index 039ffee..a805798 100644
+index 039ffee7..a8057985 100644
 --- a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
 @@ -1912,6 +1912,9 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
@@ -2399,7 +2476,7 @@ index 039ffee..a805798 100644
      }
      m_attachedPcbPlayer = nullptr;
 diff --git a/src/lixteen/kicad_wb/lixteen_webview_shared.h b/src/lixteen/kicad_wb/lixteen_webview_shared.h
-index 588d55f..124a815 100644
+index 588d55f8..124a8155 100644
 --- a/src/lixteen/kicad_wb/lixteen_webview_shared.h
 +++ b/src/lixteen/kicad_wb/lixteen_webview_shared.h
 @@ -34,6 +34,7 @@ inline wxString ResolveLixteenWebViewUserDataDir()
@@ -2480,10 +2557,10 @@ index 588d55f..124a815 100644
  }
  
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index c0763f5..01b6e5e 100644
+index 7ec798e4..6a6b2c84 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-@@ -1301,7 +1301,15 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -1444,7 +1444,15 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
  
  bool LIXTEEN_WORKBENCH_HOST::ShouldEmbedFrame(FRAME_T aFrameType) const
  {
@@ -2499,7 +2576,7 @@ index c0763f5..01b6e5e 100644
  }
  
  void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
-@@ -1435,6 +1443,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1578,6 +1586,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -2524,7 +2601,7 @@ index c0763f5..01b6e5e 100644
      {
          return;
 diff --git a/src/lixteen/library/lcsc_easyeda_converter.cpp b/src/lixteen/library/lcsc_easyeda_converter.cpp
-index 49622ed..75f3a92 100644
+index 49622edb..75f3a929 100644
 --- a/src/lixteen/library/lcsc_easyeda_converter.cpp
 +++ b/src/lixteen/library/lcsc_easyeda_converter.cpp
 @@ -3,6 +3,7 @@
@@ -2536,7 +2613,7 @@ index 49622ed..75f3a92 100644
  #include <cstdio>
  #include <cstdlib>
 diff --git a/src/lixteen/library/lcsc_importer.cpp b/src/lixteen/library/lcsc_importer.cpp
-index 2f3f1f1..bd9bcc1 100644
+index 2f3f1f18..bd9bcc11 100644
 --- a/src/lixteen/library/lcsc_importer.cpp
 +++ b/src/lixteen/library/lcsc_importer.cpp
 @@ -26,6 +26,8 @@
@@ -2668,7 +2745,7 @@ index 2f3f1f1..bd9bcc1 100644
  #endif
  }
 diff --git a/src/lixteen/library/library_quality_auditor.cpp b/src/lixteen/library/library_quality_auditor.cpp
-index 682181a..26b2411 100644
+index 682181aa..26b2411d 100644
 --- a/src/lixteen/library/library_quality_auditor.cpp
 +++ b/src/lixteen/library/library_quality_auditor.cpp
 @@ -6,6 +6,7 @@
@@ -2680,7 +2757,7 @@ index 682181a..26b2411 100644
  #include <map>
  #include <set>
 diff --git a/src/lixteen/library/parts_database_io_3d.cpp b/src/lixteen/library/parts_database_io_3d.cpp
-index 0533f83..3f21b9b 100644
+index 0533f837..3f21b9b5 100644
 --- a/src/lixteen/library/parts_database_io_3d.cpp
 +++ b/src/lixteen/library/parts_database_io_3d.cpp
 @@ -1433,7 +1433,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
@@ -2708,7 +2785,7 @@ index 0533f83..3f21b9b 100644
          }
          return ss.str();
 diff --git a/src/lixteen/mcp_server_main.cpp b/src/lixteen/mcp_server_main.cpp
-index 55e5f84..3083656 100644
+index 55e5f84f..30836564 100644
 --- a/src/lixteen/mcp_server_main.cpp
 +++ b/src/lixteen/mcp_server_main.cpp
 @@ -27,8 +27,13 @@ bool RunMcpBridgeSelfTest()
@@ -2752,7 +2829,7 @@ index 55e5f84..3083656 100644
  
  #ifdef _WIN32
 diff --git a/src/lixteen/sim/ngspice_runner.cpp b/src/lixteen/sim/ngspice_runner.cpp
-index 7f200dc..779ad1b 100644
+index 7f200dcd..779ad1bf 100644
 --- a/src/lixteen/sim/ngspice_runner.cpp
 +++ b/src/lixteen/sim/ngspice_runner.cpp
 @@ -15,6 +15,12 @@
@@ -2859,7 +2936,7 @@ index 7f200dc..779ad1b 100644
      }
  };
 diff --git a/src/lixteen/update/auto_updater.cpp b/src/lixteen/update/auto_updater.cpp
-index 047d92e..b15705f 100644
+index 9011506b..f916c76a 100644
 --- a/src/lixteen/update/auto_updater.cpp
 +++ b/src/lixteen/update/auto_updater.cpp
 @@ -14,12 +14,15 @@
@@ -2919,7 +2996,7 @@ index 047d92e..b15705f 100644
  
  bool ParseNonNegIntStrict(std::string_view aText, int& aOutVal)
  {
-@@ -818,6 +833,7 @@ std::string ResolveUpdateManifestUrl(std::string_view aOverrideUrl)
+@@ -942,6 +957,7 @@ std::string ResolveUpdateManifestUrl(std::string_view aOverrideUrl)
      {
          return trimmed;
      }
@@ -2927,7 +3004,7 @@ index 047d92e..b15705f 100644
      if (const wchar_t* envUrl = _wgetenv(L"LIXTEEN_UPDATE_MANIFEST_URL"))
      {
          const std::string fromEnv = TrimAscii(WideToUtf8(envUrl));
-@@ -826,6 +842,16 @@ std::string ResolveUpdateManifestUrl(std::string_view aOverrideUrl)
+@@ -950,6 +966,16 @@ std::string ResolveUpdateManifestUrl(std::string_view aOverrideUrl)
              return fromEnv;
          }
      }
@@ -2944,7 +3021,7 @@ index 047d92e..b15705f 100644
      return std::string(kDefaultUpdateManifestUrl);
  }
  
-@@ -910,6 +936,7 @@ bool ParseUpdateManifestJson(std::string_view aJsonText,
+@@ -1044,6 +1070,7 @@ bool ParseUpdateManifestJson(std::string_view aJsonText,
      return true;
  }
  
@@ -2952,7 +3029,7 @@ index 047d92e..b15705f 100644
  std::string ComputeFileSha256Hex(const std::filesystem::path& aFilePath,
                                   std::string*                 aOutError)
  {
-@@ -2422,5 +2449,74 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
+@@ -2572,5 +2599,74 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
      ::CloseHandle(pi.hProcess);
      return true;
  }

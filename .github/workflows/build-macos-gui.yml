@@ -6,7 +6,7 @@ on:
       release_tag:
         description: "GitHub Release tag for the full macOS GUI DMG"
         required: true
-        default: "v1.0.19-macos-gui-arm64"
+        default: "v1.0.22-macos-gui-arm64"
         type: string
 
 permissions:
@@ -405,11 +405,11 @@ jobs:
           file "${APP_DIR}/Contents/MacOS/kicad"
           otool -L "${APP_DIR}/Contents/MacOS/kicad" | head -n 30
 
-      - name: Package Lixteen-EDA-v1.0.19-macOS-arm64.dmg
+      - name: Package Lixteen-EDA-v1.0.22-macOS-arm64.dmg
         run: |
           set -euo pipefail
           DMG_STAGE="$PWD/dmg-stage"
-          DMG_OUT="$PWD/Lixteen-EDA-v1.0.19-macOS-arm64.dmg"
+          DMG_OUT="$PWD/Lixteen-EDA-v1.0.22-macOS-arm64.dmg"
           mkdir -p "${DMG_STAGE}"
           ditto "$PWD/install-gui/Lixteen-EDA.app" "${DMG_STAGE}/Lixteen-EDA.app"
           ln -s /Applications "${DMG_STAGE}/Applications"
@@ -438,13 +438,13 @@ jobs:
       - name: Publish DMG to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ inputs.release_tag || 'v1.0.19-macos-gui-arm64' }}
+          RELEASE_TAG: ${{ inputs.release_tag || 'v1.0.22-macos-gui-arm64' }}
         run: |
           set -euo pipefail
-          DMG_OUT="$PWD/Lixteen-EDA-v1.0.19-macOS-arm64.dmg"
+          DMG_OUT="$PWD/Lixteen-EDA-v1.0.22-macOS-arm64.dmg"
           SHA_OUT="${DMG_OUT}.sha256"
 
-          NOTES="Lixteen EDA v1.0.19 完整原生 macOS Apple Silicon (arm64) 图形界面版（自包含 .dmg，无需 Homebrew）。
+          NOTES="Lixteen EDA v1.0.22 完整原生 macOS Apple Silicon (arm64) 图形界面版（自包含 .dmg，无需 Homebrew）。
 
           - 完整 KiCad 10.0.6 + Lixteen Workbench 桌面图形界面（原理图、PCB、3D 视图、AI Agent、立创浏览器 WKWebView、PDF 规格书查看器、器件库、多物理场仿真、阻抗计算、自动布线）
           - 已内置全部依赖框架与动态库（wxWidgets Cocoa、OpenCASCADE、Python 3.11、libngspice、Lixteen MCP Server & Compute CLI）
