@@ -1936,6 +1936,19 @@ index 00000000..b853cee2
 +    std::cerr << "Unknown command: " << cmd << "\n";
 +    return 2;
 +}
+diff --git a/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp b/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
+index 72aec3f7..6fc8fad6 100644
+--- a/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
++++ b/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
+@@ -27,7 +27,7 @@ namespace lixteen::wb
+ namespace
+ {
+ 
+-void ConfigureClickThroughOverlayHwnd(wxWindow* aWin, bool aRoundedCorners, BYTE aAlpha = 255)
++void ConfigureClickThroughOverlayHwnd(wxWindow* aWin, bool aRoundedCorners, unsigned char aAlpha = 255)
+ {
+ #ifdef __WXMSW__
+     if (!aWin)
 diff --git a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
 index 3a81a818..66f63c60 100644
 --- a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
