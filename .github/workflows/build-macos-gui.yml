@@ -118,6 +118,7 @@ jobs:
                 -DPYTHON_INCLUDE_DIR="${PY_INC}" \
                 -DPYTHON_LIBRARY="${PY_LIB}" \
                 -DNGSPICE_ROOT_DIR="${NGSPICE_PREFIX}" \
+                -DNGSPICE_LIBRARY="${NGSPICE_PREFIX}/lib/libngspice.0.dylib" \
                 -DNGSPICE_LIB_NAME="ngspice" \
                 -DOCC_INCLUDE_DIR="${OCC_PREFIX}/include/opencascade" \
                 -DOCC_LIBRARY_DIR="${OCC_PREFIX}/lib" \
@@ -161,8 +162,13 @@ jobs:
           fi
           test -d "${APP_DIR}"
 
-          # 0. Clean up any broken symlinks (e.g. Homebrew libngspice/gcc stubs) & duplicate Python copies
-          echo "=== Removing broken symlinks inside Lixteen-EDA.app ==="
+          # 0. Clean up any stray non-ngspice dirs in PlugIns/sim, broken symlinks & duplicate Python copies
+          echo "=== Sanitizing PlugIns/sim and removing broken symlinks inside Lixteen-EDA.app ==="
+          if [ -d "${APP_DIR}/Contents/PlugIns/sim" ]; then
+            find "${APP_DIR}/Contents/PlugIns/sim" -mindepth 1 -maxdepth 1 \
+              ! -name "ngspice" ! -name "*.cm" ! -name "libngspice*.dylib" \
+              -exec rm -rf {} + || true
+          fi
           find "${APP_DIR}" -type l ! -exec test -e {} \; -print -delete || true
           rm -rf "${APP_DIR}/Contents/MacOS/Python" "${APP_DIR}/Contents/Applications/"*.app/Contents/MacOS/Python || true
           if [ -d "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11" ]; then
@@ -408,7 +414,7 @@ jobs:
 
           # 5. Inside-out ad-hoc codesign for Apple Silicon AMFI compliance
           echo "=== Ad-hoc codesigning Lixteen-EDA.app ==="
-          find "${APP_DIR}/Contents/Frameworks" "${APP_DIR}/Contents/PlugIns" -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.kiface" \) -exec codesign --force --sign - {} \;
+          find "${APP_DIR}/Contents/Frameworks" "${APP_DIR}/Contents/PlugIns" -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.kiface" -o -name "*.cm" \) -exec codesign --force --sign - {} \;
           if [ -d "${APP_DIR}/Contents/Frameworks/Python.framework" ]; then
             if [ -f "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11/Python" ]; then
               codesign --force --sign - "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11/Python"
