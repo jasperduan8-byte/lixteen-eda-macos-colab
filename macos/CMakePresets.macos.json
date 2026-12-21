@@ -1,0 +1,76 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "lixteen-core-macos-arm64",
+      "displayName": "Lixteen C++20 Core (macOS Apple Silicon arm64)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.local/build/macos-arm64-core",
+      "sourceDir": "${sourceDir}/src/lixteen",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
+        "CMAKE_PREFIX_PATH": "/opt/homebrew"
+      }
+    },
+    {
+      "name": "lixteen-core-macos-x64",
+      "displayName": "Lixteen C++20 Core (macOS Intel x86_64)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.local/build/macos-x64-core",
+      "sourceDir": "${sourceDir}/src/lixteen",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "x86_64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
+        "CMAKE_PREFIX_PATH": "/usr/local"
+      }
+    },
+    {
+      "name": "lixteen-full-macos-arm64",
+      "displayName": "Lixteen EDA Full Workbench (KiCad 10.0.6 + wxOSX arm64)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/.local/build/macos-arm64-full",
+      "sourceDir": "${sourceDir}/engine/kicad",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Darwin"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "13.0",
+        "CMAKE_PREFIX_PATH": "/opt/homebrew;/opt/homebrew/opt/icu4c;/opt/homebrew/opt/gettext;/opt/homebrew/opt/openssl@3",
+        "KICAD_BUILD_QA_TESTS": "OFF",
+        "KICAD_INSTALL_DEMOS": "OFF",
+        "KICAD_SCRIPTING_WXPYTHON": "OFF",
+        "KICAD_USE_SENTRY": "OFF",
+        "KICAD_UPDATE_CHECK": "OFF",
+        "KICAD_BUILD_I18N": "ON",
+        "KICAD_MACOSX_APP_BUNDLE": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "lixteen-core-macos-arm64",
+      "configurePreset": "lixteen-core-macos-arm64"
+    },
+    {
+      "name": "lixteen-full-macos-arm64",
+      "configurePreset": "lixteen-full-macos-arm64"
+    }
+  ]
+}

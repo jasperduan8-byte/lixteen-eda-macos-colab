@@ -1,0 +1,78 @@
+name: Build Lixteen EDA macOS (arm64)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: "Build mode: standalone (fast core + MCP + compute CLI) or full (KiCad 10.0.6 + wxOSX .app)"
+        required: true
+        default: "standalone"
+        type: choice
+        options:
+          - standalone
+          - full
+
+jobs:
+  build-macos-arm64:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - name: Checkout macOS + Colab Kit
+        uses: actions/checkout@v4
+
+      - name: Clone Upstream Lixteen_Eda_Public & Apply POSIX/macOS Patch
+        run: |
+          git clone --depth 1 https://github.com/lsl116-lsl/Lixteen_Eda_Public.git Lixteen_Eda_Public
+          git -C Lixteen_Eda_Public apply ../patches/0001-posix-macos-colab-core.patch
+
+      - name: Bootstrap Homebrew Toolchain
+        run: |
+          bash macos/scripts/bootstrap_macos.sh "${{ inputs.build_mode == 'full' && 'full' || 'core' }}"
+
+      - name: Build & Self-Test Lixteen EDA for macOS arm64
+        env:
+          LIXTEEN_CRED_FILE: /tmp/lixteen_ci_cred_test.json
+        run: |
+          bash macos/scripts/build_macos.sh \
+            --repo "$PWD/Lixteen_Eda_Public" \
+            --mode "${{ inputs.build_mode || 'standalone' }}" \
+            --arch arm64 \
+            --sign -
+
+      - name: Run Full Native macOS Solver Verification Suite
+        if: ${{ (inputs.build_mode || 'standalone') == 'standalone' }}
+        env:
+          LIXTEEN_CRED_FILE: /tmp/lixteen_ci_cred_test.json
+        run: |
+          BUILD_DIR="$PWD/Lixteen_Eda_Public/.local/build/macos-arm64-Release-core"
+          "${BUILD_DIR}/lixteen-mcp-server" --self-test
+          "${BUILD_DIR}/lixteen-compute-cli" selftest_posix
+          "${BUILD_DIR}/lixteen-compute-cli" ngspice
+          echo '{"is_differential":true,"target_ohms":90.0}' | "${BUILD_DIR}/lixteen-compute-cli" impedance
+          echo '{"board_w_mm":60,"board_h_mm":40,"power_w":2.0}' | "${BUILD_DIR}/lixteen-compute-cli" thermal
+          "${BUILD_DIR}/lixteen-compute-cli" si
+          "${BUILD_DIR}/lixteen-compute-cli" pi
+          "${BUILD_DIR}/lixteen-compute-cli" autoroute
+
+      - name: Package macOS arm64 Verification Bundle
+        if: ${{ (inputs.build_mode || 'standalone') == 'standalone' }}
+        run: |
+          BUILD_DIR="$PWD/Lixteen_Eda_Public/.local/build/macos-arm64-Release-core"
+          mkdir -p dist/lixteen-eda-macos-arm64
+          cp -f "${BUILD_DIR}/lixteen-mcp-server" dist/lixteen-eda-macos-arm64/
+          cp -f "${BUILD_DIR}/lixteen-compute-cli" dist/lixteen-eda-macos-arm64/
+          cp -f macos/bridge_client.py dist/lixteen-eda-macos-arm64/
+          cp -f colab/Lixteen_EDA_Colab_Backend.ipynb dist/lixteen-eda-macos-arm64/
+          cp -f colab/server.py colab/start_colab_daemon.sh dist/lixteen-eda-macos-arm64/
+          tar -czf dist/lixteen-eda-macos-arm64.tar.gz -C dist lixteen-eda-macos-arm64
+
+      - name: Upload macOS arm64 Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lixteen-eda-macos-arm64-${{ inputs.build_mode || 'standalone' }}
+          path: |
+            dist/lixteen-eda-macos-arm64.tar.gz
+            Lixteen_Eda_Public/.local/install/macos-arm64-Release/**
+          if-no-files-found: warn

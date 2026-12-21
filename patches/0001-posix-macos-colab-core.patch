@@ -1,0 +1,2265 @@
+diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
+index cbc0b01..666a427 100644
+--- a/src/lixteen/CMakeLists.txt
++++ b/src/lixteen/CMakeLists.txt
+@@ -135,27 +135,47 @@ if(_lixteen_standalone)
+             "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/kicad/thirdparty/nlohmann_json"
+     )
+     target_compile_definitions(lixteen_core PRIVATE JSON_HAS_FILESYSTEM=0)
+-    set(_lixteen_vcpkg_x64 "${CMAKE_CURRENT_SOURCE_DIR}/../../.local/build/x64-Release/vcpkg_installed/x64-windows")
+-    if(NOT EXISTS "${_lixteen_vcpkg_x64}/include/sqlite3.h")
+-        set(_lixteen_vcpkg_x64_alt "${CMAKE_CURRENT_SOURCE_DIR}/../../.local/vcpkg-installed-x64")
+-        if(EXISTS "${_lixteen_vcpkg_x64_alt}/include/sqlite3.h")
+-            set(_lixteen_vcpkg_x64 "${_lixteen_vcpkg_x64_alt}")
++    if(WIN32)
++        set(_lixteen_vcpkg_x64 "${CMAKE_CURRENT_SOURCE_DIR}/../../.local/build/x64-Release/vcpkg_installed/x64-windows")
++        if(NOT EXISTS "${_lixteen_vcpkg_x64}/include/sqlite3.h")
++            set(_lixteen_vcpkg_x64_alt "${CMAKE_CURRENT_SOURCE_DIR}/../../.local/vcpkg-installed-x64")
++            if(EXISTS "${_lixteen_vcpkg_x64_alt}/include/sqlite3.h")
++                set(_lixteen_vcpkg_x64 "${_lixteen_vcpkg_x64_alt}")
++            endif()
++        endif()
++        if(EXISTS "${_lixteen_vcpkg_x64}/include/sqlite3.h" AND EXISTS "${_lixteen_vcpkg_x64}/lib/sqlite3.lib")
++            target_include_directories(lixteen_core SYSTEM PRIVATE "${_lixteen_vcpkg_x64}/include")
++            target_link_libraries(lixteen_core PRIVATE "${_lixteen_vcpkg_x64}/lib/sqlite3.lib")
++            target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_SQLITE3=1)
++            set(_lixteen_standalone_sqlite_dll "${_lixteen_vcpkg_x64}/bin/sqlite3.dll")
++        endif()
++        if(EXISTS "${_lixteen_vcpkg_x64}/include/zlib.h" AND EXISTS "${_lixteen_vcpkg_x64}/lib/zlib.lib")
++            target_include_directories(lixteen_core SYSTEM PRIVATE "${_lixteen_vcpkg_x64}/include")
++            target_link_libraries(lixteen_core PRIVATE "${_lixteen_vcpkg_x64}/lib/zlib.lib")
++            target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_ZLIB=1)
++            set(_lixteen_standalone_zlib_dll "${_lixteen_vcpkg_x64}/bin/zlib1.dll")
++        endif()
++        if(EXISTS "${_lixteen_vcpkg_x64}/bin/ngspice.dll")
++            set(_lixteen_standalone_ngspice_dll "${_lixteen_vcpkg_x64}/bin/ngspice.dll")
++        endif()
++    else()
++        find_package(Threads REQUIRED)
++        target_link_libraries(lixteen_core PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
++        find_package(SQLite3 QUIET)
++        if(SQLite3_FOUND)
++            target_link_libraries(lixteen_core PRIVATE SQLite::SQLite3)
++            target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_SQLITE3=1)
++        endif()
++        find_package(ZLIB QUIET)
++        if(ZLIB_FOUND)
++            target_link_libraries(lixteen_core PRIVATE ZLIB::ZLIB)
++            target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_ZLIB=1)
++        endif()
++        find_package(CURL QUIET)
++        if(CURL_FOUND)
++            target_link_libraries(lixteen_core PRIVATE CURL::libcurl)
++            target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_CURL=1)
+         endif()
+-    endif()
+-    if(EXISTS "${_lixteen_vcpkg_x64}/include/sqlite3.h" AND EXISTS "${_lixteen_vcpkg_x64}/lib/sqlite3.lib")
+-        target_include_directories(lixteen_core SYSTEM PRIVATE "${_lixteen_vcpkg_x64}/include")
+-        target_link_libraries(lixteen_core PRIVATE "${_lixteen_vcpkg_x64}/lib/sqlite3.lib")
+-        target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_SQLITE3=1)
+-        set(_lixteen_standalone_sqlite_dll "${_lixteen_vcpkg_x64}/bin/sqlite3.dll")
+-    endif()
+-    if(EXISTS "${_lixteen_vcpkg_x64}/include/zlib.h" AND EXISTS "${_lixteen_vcpkg_x64}/lib/zlib.lib")
+-        target_include_directories(lixteen_core SYSTEM PRIVATE "${_lixteen_vcpkg_x64}/include")
+-        target_link_libraries(lixteen_core PRIVATE "${_lixteen_vcpkg_x64}/lib/zlib.lib")
+-        target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_ZLIB=1)
+-        set(_lixteen_standalone_zlib_dll "${_lixteen_vcpkg_x64}/bin/zlib1.dll")
+-    endif()
+-    if(EXISTS "${_lixteen_vcpkg_x64}/bin/ngspice.dll")
+-        set(_lixteen_standalone_ngspice_dll "${_lixteen_vcpkg_x64}/bin/ngspice.dll")
+     endif()
+ else()
+     find_package(unofficial-sqlite3 CONFIG REQUIRED)
+@@ -164,6 +184,13 @@ else()
+     target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_SQLITE3=1 LIXTEEN_HAS_ZLIB=1)
+     target_include_directories(lixteen_core PUBLIC "${CMAKE_SOURCE_DIR}/include")
+     target_link_libraries(lixteen_core PUBLIC kicommon PRIVATE nlohmann_json unofficial::sqlite3::sqlite3 ZLIB::ZLIB)
++    if(NOT WIN32)
++        find_package(CURL QUIET)
++        if(CURL_FOUND)
++            target_link_libraries(lixteen_core PRIVATE CURL::libcurl)
++            target_compile_definitions(lixteen_core PUBLIC LIXTEEN_HAS_CURL=1)
++        endif()
++    endif()
+     if(TARGET pcbcommon)
+         target_link_libraries(pcbcommon PUBLIC lixteen_core)
+     endif()
+@@ -171,6 +198,10 @@ endif()
+ 
+ if(WIN32)
+     target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version)
++elseif(APPLE)
++    find_library(LIXTEEN_SECURITY_FRAMEWORK Security REQUIRED)
++    find_library(LIXTEEN_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
++    target_link_libraries(lixteen_core PUBLIC ${LIXTEEN_SECURITY_FRAMEWORK} ${LIXTEEN_COREFOUNDATION_FRAMEWORK})
+ endif()
+ 
+ if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
+@@ -321,6 +352,27 @@ else()
+     target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
+ endif()
+ target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
++if(_lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/compute_cli_main.cpp")
++    add_executable(lixteen_compute_cli
++        compute_cli_main.cpp
++    )
++    set_target_properties(lixteen_compute_cli PROPERTIES
++        OUTPUT_NAME "lixteen-compute-cli"
++        CXX_STANDARD 20
++        CXX_STANDARD_REQUIRED ON
++        CXX_EXTENSIONS OFF
++    )
++    target_include_directories(lixteen_compute_cli SYSTEM PRIVATE
++        "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/kicad/thirdparty/nlohmann_json"
++    )
++    target_compile_definitions(lixteen_compute_cli PRIVATE JSON_HAS_FILESYSTEM=0)
++    if(MSVC)
++        target_compile_options(lixteen_compute_cli PRIVATE /utf-8 /W4)
++    else()
++        target_compile_options(lixteen_compute_cli PRIVATE -Wall -Wextra -Wpedantic)
++    endif()
++    target_link_libraries(lixteen_compute_cli PRIVATE lixteen_core)
++endif()
+ if(_lixteen_standalone AND DEFINED _lixteen_standalone_sqlite_dll AND EXISTS "${_lixteen_standalone_sqlite_dll}")
+     add_custom_command(TARGET lixteen_mcp_server POST_BUILD
+         COMMAND ${CMAKE_COMMAND} -E copy_if_different
+diff --git a/src/lixteen/agent/agent_mcp_ipc.cpp b/src/lixteen/agent/agent_mcp_ipc.cpp
+index 7ec2574..780b1cf 100644
+--- a/src/lixteen/agent/agent_mcp_ipc.cpp
++++ b/src/lixteen/agent/agent_mcp_ipc.cpp
+@@ -28,6 +28,15 @@
+ #endif
+ #include <windows.h>
+ #include <bcrypt.h>
++#else
++#include <cerrno>
++#include <cstring>
++#include <fcntl.h>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
+ #endif
+ 
+ namespace lixteen::agent
+@@ -999,9 +1008,28 @@ struct LocalNamedPipeServer::Impl
+     AgentToolDispatcher dispatcher;
+ #ifdef _WIN32
+     HANDLE              stop_event = nullptr;
++#else
++    int                 listen_fd = -1;
++    std::string         socket_path;
+ #endif
+ };
+ 
++#ifndef _WIN32
++namespace
++{
++std::string NormalizePosixSocketPath(std::string_view pipe_name)
++{
++    std::string s(pipe_name);
++    constexpr std::string_view kWinPrefix = "\\\\.\\pipe\\";
++    if (s.rfind(kWinPrefix, 0) == 0)
++    {
++        s = "/tmp/" + s.substr(kWinPrefix.size()) + ".sock";
++    }
++    return s;
++}
++}  // namespace
++#endif
++
+ LocalNamedPipeServer::LocalNamedPipeServer() : m_impl(std::make_unique<Impl>()) {}
+ 
+ LocalNamedPipeServer::~LocalNamedPipeServer()
+@@ -1331,10 +1359,162 @@ bool LocalNamedPipeServer::Start(
+ 
+     return true;
+ #else
+-    (void)pipe_name;
+-    (void)session_token;
+-    (void)dispatcher;
+-    return false;
++    if (pipe_name.empty() || session_token.empty() || !dispatcher)
++    {
++        return false;
++    }
++
++    const std::string sock_path = NormalizePosixSocketPath(pipe_name);
++    if (sock_path.size() >= sizeof(sockaddr_un::sun_path))
++    {
++        return false;
++    }
++
++    ::unlink(sock_path.c_str());
++
++    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
++    if (fd < 0)
++    {
++        return false;
++    }
++
++    sockaddr_un addr{};
++    addr.sun_family = AF_UNIX;
++    std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
++
++    if (::bind(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0)
++    {
++        ::close(fd);
++        return false;
++    }
++    ::chmod(sock_path.c_str(), 0600);
++
++    if (::listen(fd, 8) != 0)
++    {
++        ::close(fd);
++        ::unlink(sock_path.c_str());
++        return false;
++    }
++
++    m_pipeName          = std::string(pipe_name);
++    m_sessionToken      = std::string(session_token);
++    m_impl->dispatcher  = std::move(dispatcher);
++    m_impl->listen_fd   = fd;
++    m_impl->socket_path = sock_path;
++    m_impl->running.store(true);
++
++    m_impl->worker = std::thread([this]()
++    {
++        while (m_impl->running.load())
++        {
++            pollfd pfd{};
++            pfd.fd     = m_impl->listen_fd;
++            pfd.events = POLLIN;
++            const int prc = ::poll(&pfd, 1, 100);
++            if (prc <= 0)
++            {
++                continue;
++            }
++            const int client_fd = ::accept(m_impl->listen_fd, nullptr, nullptr);
++            if (client_fd < 0)
++            {
++                if (!m_impl->running.load())
++                {
++                    break;
++                }
++                continue;
++            }
++
++            std::string req_line;
++            char buf[4096];
++            for (;;)
++            {
++                const ssize_t n = ::read(client_fd, buf, sizeof(buf));
++                if (n <= 0)
++                {
++                    break;
++                }
++                req_line.append(buf, static_cast<std::size_t>(n));
++                const std::size_t nl = req_line.find('\n');
++                if (nl != std::string::npos)
++                {
++                    req_line.resize(nl);
++                    break;
++                }
++                if (req_line.size() > 4 * 1024 * 1024)
++                {
++                    break;
++                }
++            }
++
++            const json req = json::parse(req_line.begin(), req_line.end(), nullptr, false);
++            AgentToolResult res;
++            if (req.is_discarded() || !req.is_object())
++            {
++                res = {
++                    false,
++                    json({{"ok", false}, {"error", "无效的 IPC 请求 JSON"}}).dump(),
++                    "IPC 请求错误",
++                };
++            }
++            else
++            {
++                const std::string token = SafeJsonStr(req, "token");
++                if (!ConstantTimeEquals(token, m_sessionToken))
++                {
++                    res = {
++                        false,
++                        json({{"ok", false}, {"error", "unauthorized mcp session token"}}).dump(),
++                        "MCP 鉴权拒绝",
++                    };
++                }
++                else
++                {
++                    const std::string tool_name = SafeJsonStr(req, "tool_name");
++                    std::string args_json = "{}";
++                    if (const auto argIt = req.find("arguments"); argIt != req.end() && !argIt->is_null())
++                    {
++                        args_json = argIt->is_string() ? argIt->get<std::string>() : argIt->dump();
++                    }
++                    try
++                    {
++                        res = m_impl->dispatcher(tool_name, args_json);
++                    }
++                    catch (const std::exception& ex)
++                    {
++                        res = {
++                            false,
++                            json({{"ok", false}, {"error", ex.what()}}).dump(),
++                            "工具执行异常",
++                        };
++                    }
++                }
++            }
++
++            const std::string reply_line =
++                json({
++                    {"ok", res.ok},
++                    {"content_json", res.content_json},
++                    {"summary_text", res.summary_text},
++                }).dump() +
++                "\n";
++
++            std::size_t written = 0;
++            while (written < reply_line.size())
++            {
++                const ssize_t w = ::write(client_fd, reply_line.data() + written, reply_line.size() - written);
++                if (w <= 0)
++                {
++                    break;
++                }
++                written += static_cast<std::size_t>(w);
++            }
++            ::close(client_fd);
++        }
++        m_impl->running.store(false);
++    });
++
++    return true;
+ #endif
+ }
+ 
+@@ -1355,6 +1535,26 @@ void LocalNamedPipeServer::Stop()
+         ::CloseHandle(m_impl->stop_event);
+         m_impl->stop_event = nullptr;
+     }
++#else
++    m_impl->running.store(false);
++    if (m_impl->listen_fd >= 0)
++    {
++        ::shutdown(m_impl->listen_fd, SHUT_RDWR);
++    }
++    if (m_impl->worker.joinable())
++    {
++        m_impl->worker.join();
++    }
++    if (m_impl->listen_fd >= 0)
++    {
++        ::close(m_impl->listen_fd);
++        m_impl->listen_fd = -1;
++    }
++    if (!m_impl->socket_path.empty())
++    {
++        ::unlink(m_impl->socket_path.c_str());
++        m_impl->socket_path.clear();
++    }
+ #endif
+ }
+ 
+@@ -1490,11 +1690,119 @@ AgentToolResult CallNamedPipeAgentTool(
+         SafeJsonStr(parsed, "summary_text"),
+     };
+ #else
+-    (void)session;
+-    (void)tool_name;
+-    (void)args_json;
+-    (void)timeout_ms;
+-    return {false, "{\"ok\":false,\"error\":\"unsupported platform\"}", "不支持的平台"};
++    if (session.pipe_name.empty() || session.session_token.empty())
++    {
++        return {
++            false,
++            json({{"ok", false}, {"error", "无效的 MCP 会话描述"}}).dump(),
++            "会话无效",
++        };
++    }
++
++    const std::string sock_path = NormalizePosixSocketPath(session.pipe_name);
++    if (sock_path.size() >= sizeof(sockaddr_un::sun_path))
++    {
++        return {
++            false,
++            json({{"ok", false}, {"error", "Unix Domain Socket 路径过长"}}).dump(),
++            "路径无效",
++        };
++    }
++
++    const int fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
++    if (fd < 0)
++    {
++        return {
++            false,
++            json({{"ok", false}, {"error", "无法创建 Unix Domain Socket"}}).dump(),
++            "创建套接字失败",
++        };
++    }
++
++    timeval tv{};
++    const int clamped_ms = std::max(500, timeout_ms);
++    tv.tv_sec  = clamped_ms / 1000;
++    tv.tv_usec = (clamped_ms % 1000) * 1000;
++    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
++    ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
++
++    sockaddr_un addr{};
++    addr.sun_family = AF_UNIX;
++    std::strncpy(addr.sun_path, sock_path.c_str(), sizeof(addr.sun_path) - 1);
++
++    if (::connect(fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0)
++    {
++        const int err = errno;
++        ::close(fd);
++        return {
++            false,
++            json({
++                {"ok", false},
++                {"error", "无法连接运行中的 Lixteen EDA 实例（POSIX errno=" + std::to_string(err) + "）"},
++            }).dump(),
++            "连接实例失败",
++        };
++    }
++
++    json args_obj = ParseJsonObjectOrEmpty(args_json);
++    const std::string req_line =
++        json({
++            {"token", session.session_token},
++            {"tool_name", std::string(tool_name)},
++            {"arguments", args_obj},
++        }).dump() +
++        "\n";
++
++    std::size_t written = 0;
++    while (written < req_line.size())
++    {
++        const ssize_t w = ::write(fd, req_line.data() + written, req_line.size() - written);
++        if (w <= 0)
++        {
++            ::close(fd);
++            return {
++                false,
++                json({{"ok", false}, {"error", "写入 Unix Domain Socket 请求失败"}}).dump(),
++                "IPC 写入失败",
++            };
++        }
++        written += static_cast<std::size_t>(w);
++    }
++
++    std::string reply_line;
++    char buf[4096];
++    for (;;)
++    {
++        const ssize_t n = ::read(fd, buf, sizeof(buf));
++        if (n <= 0)
++        {
++            break;
++        }
++        reply_line.append(buf, static_cast<std::size_t>(n));
++        const std::size_t nl = reply_line.find('\n');
++        if (nl != std::string::npos)
++        {
++            reply_line.resize(nl);
++            break;
++        }
++    }
++    ::close(fd);
++
++    const json parsed = json::parse(reply_line.begin(), reply_line.end(), nullptr, false);
++    if (parsed.is_discarded() || !parsed.is_object())
++    {
++        return {
++            false,
++            json({{"ok", false}, {"error", "Lixteen EDA IPC 返回格式无效"}}).dump(),
++            "IPC 响应无效",
++        };
++    }
++
++    return {
++        SafeJsonBool(parsed, "ok", false),
++        SafeJsonStr(parsed, "content_json", "{}"),
++        SafeJsonStr(parsed, "summary_text"),
++    };
+ #endif
+ }
+ 
+diff --git a/src/lixteen/ai/ai_check_engine.cpp b/src/lixteen/ai/ai_check_engine.cpp
+index 501229f..c24c309 100644
+--- a/src/lixteen/ai/ai_check_engine.cpp
++++ b/src/lixteen/ai/ai_check_engine.cpp
+@@ -48,6 +48,8 @@
+ #include <bcrypt.h>
+ #include <wincred.h>
+ #include <winhttp.h>
++#elif defined(LIXTEEN_HAS_CURL) && LIXTEEN_HAS_CURL
++#include <curl/curl.h>
+ #endif
+ 
+ namespace lixteen::ai
+@@ -2365,10 +2367,140 @@ AiHttpResponse DefaultWinHttpTransport(
+ {
+     AiHttpResponse resp;
+ #ifndef _WIN32
++#if defined(LIXTEEN_HAS_CURL) && LIXTEEN_HAS_CURL
++    if (cancel_flag && cancel_flag->load())
++    {
++        resp.cancelled     = true;
++        resp.error_message = "cancelled";
++        return resp;
++    }
++    if (req.url.empty())
++    {
++        resp.error_message = "Invalid empty URL";
++        return resp;
++    }
++    if (req.public_internet_only && !req.allow_trusted_internal_hosts)
++    {
++        std::string ssrfErr;
++        if (!IsPublicHttpUrlForAiFetch(req.url, &ssrfErr))
++        {
++            resp.error_message = ssrfErr.empty() ? "Blocked by SSRF policy" : ssrfErr;
++            return resp;
++        }
++    }
++
++    struct CurlGlobalInit
++    {
++        CurlGlobalInit() { curl_global_init(CURL_GLOBAL_DEFAULT); }
++    };
++    static CurlGlobalInit s_aiCurlInit;
++
++    CURL* curl = curl_easy_init();
++    if (!curl)
++    {
++        resp.error_message = "curl_easy_init failed";
++        return resp;
++    }
++
++    struct StreamCtx
++    {
++        std::string*                         body        = nullptr;
++        const std::function<void(std::string_view)>* on_chunk = nullptr;
++        const std::atomic<bool>*             cancel_flag = nullptr;
++        bool                                 cancelled   = false;
++    };
++    StreamCtx sctx{&resp.body, &req.on_stream_chunk, cancel_flag, false};
++
++    auto writeCb = +[](char* ptr, std::size_t size, std::size_t nmemb, void* userdata) -> std::size_t
++    {
++        auto* ctx = static_cast<StreamCtx*>(userdata);
++        if (!ctx) return 0;
++        if (ctx->cancel_flag && ctx->cancel_flag->load())
++        {
++            ctx->cancelled = true;
++            return 0;
++        }
++        const std::size_t bytes = size * nmemb;
++        if (ctx->body) ctx->body->append(ptr, bytes);
++        if (ctx->on_chunk && *ctx->on_chunk) (*ctx->on_chunk)(std::string_view(ptr, bytes));
++        return bytes;
++    };
++
++    auto xferCb = +[](void* clientp, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int
++    {
++        auto* ctx = static_cast<StreamCtx*>(clientp);
++        if (ctx && ctx->cancel_flag && ctx->cancel_flag->load())
++        {
++            ctx->cancelled = true;
++            return 1;
++        }
++        return 0;
++    };
++
++    curl_slist* hdrs = nullptr;
++    for (const auto& [k, v] : req.headers)
++    {
++        hdrs = curl_slist_append(hdrs, (k + ": " + v).c_str());
++    }
++
++    curl_easy_setopt(curl, CURLOPT_URL, req.url.c_str());
++    curl_easy_setopt(curl, CURLOPT_USERAGENT, "LixteenEDA-AI/1.0 (macOS/Linux)");
++    if (hdrs) curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
++    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
++    curl_easy_setopt(curl, CURLOPT_TIMEOUT, static_cast<long>(std::max(10, req.timeout_seconds)));
++    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, req.public_internet_only ? 0L : 1L);
++    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
++    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
++    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCb);
++    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sctx);
++    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
++    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, xferCb);
++    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &sctx);
++
++    const std::string method = req.method.empty() ? std::string("POST") : req.method;
++    if (method == "POST")
++    {
++        curl_easy_setopt(curl, CURLOPT_POST, 1L);
++        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.body.data());
++        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(req.body.size()));
++    }
++    else if (method != "GET")
++    {
++        curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method.c_str());
++        if (!req.body.empty())
++        {
++            curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.body.data());
++            curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(req.body.size()));
++        }
++    }
++
++    const CURLcode cc = curl_easy_perform(curl);
++    long httpCode = 0;
++    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
++    curl_slist_free_all(hdrs);
++    curl_easy_cleanup(curl);
++
++    if (sctx.cancelled || (cancel_flag && cancel_flag->load()))
++    {
++        resp.cancelled     = true;
++        resp.error_message = "cancelled";
++        return resp;
++    }
++    if (cc != CURLE_OK)
++    {
++        resp.error_message = std::string("libcurl transport error: ") + curl_easy_strerror(cc);
++        return resp;
++    }
++
++    resp.status_code  = static_cast<int>(httpCode);
++    resp.transport_ok = true;
++    return resp;
++#else
+     (void)req;
+     (void)cancel_flag;
+-    resp.error_message = "DefaultWinHttpTransport requires Windows";
++    resp.error_message = "HTTP transport requires Windows WinHTTP or POSIX libcurl (LIXTEEN_HAS_CURL=1)";
+     return resp;
++#endif
+ #else
+     if (cancel_flag && cancel_flag->load())
+     {
+diff --git a/src/lixteen/ai/ai_credential_store.cpp b/src/lixteen/ai/ai_credential_store.cpp
+index 880840c..7acf79d 100644
+--- a/src/lixteen/ai/ai_credential_store.cpp
++++ b/src/lixteen/ai/ai_credential_store.cpp
+@@ -7,6 +7,15 @@
+ #include <vector>
+ #ifdef _WIN32
+ #include <wincred.h>
++#else
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <sys/stat.h>
++#if defined(__APPLE__)
++#include <CoreFoundation/CoreFoundation.h>
++#include <Security/Security.h>
++#endif
+ #endif
+ 
+ namespace lixteen::ai
+@@ -520,6 +529,217 @@ std::vector<ModelApiKeyInfo> ListProviderCredsLocked()
+ }
+ #endif
+ 
++#ifndef _WIN32
++std::mutex& PosixCredMutex()
++{
++    static std::mutex m;
++    return m;
++}
++
++std::string& PosixTestTarget()
++{
++    static std::string t;
++    return t;
++}
++
++std::filesystem::path PosixCredVaultPathLocked()
++{
++    if (!PosixTestTarget().empty())
++    {
++        std::string safe = PosixTestTarget();
++        for (char& c : safe)
++        {
++            if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-') c = '_';
++        }
++        return std::filesystem::path("/tmp") / ("lixteen_cred_test_" + safe + ".json");
++    }
++    if (const char* envPath = std::getenv("LIXTEEN_CRED_FILE"); envPath && *envPath)
++    {
++        return std::filesystem::path(envPath);
++    }
++    const char* home = std::getenv("HOME");
++    const std::filesystem::path base = home ? std::filesystem::path(home) : std::filesystem::path("/tmp");
++    return base / ".config" / "lixteen-eda" / "credentials_v2.json";
++}
++
++nlohmann::json LoadPosixVaultLocked()
++{
++    const auto p = PosixCredVaultPathLocked();
++    std::ifstream ifs(p, std::ios::binary);
++    if (!ifs.is_open()) return nlohmann::json::object();
++    nlohmann::json j = nlohmann::json::parse(ifs, nullptr, false);
++    return (j.is_object()) ? j : nlohmann::json::object();
++}
++
++bool SavePosixVaultLocked(const nlohmann::json& j)
++{
++    const auto p = PosixCredVaultPathLocked();
++    std::error_code ec;
++    std::filesystem::create_directories(p.parent_path(), ec);
++    const auto tmp = p.string() + ".tmp";
++    {
++        std::ofstream ofs(tmp, std::ios::binary | std::ios::trunc);
++        if (!ofs.is_open()) return false;
++        ofs << j.dump(2);
++    }
++    ::chmod(tmp.c_str(), 0600);
++    std::filesystem::rename(tmp, p, ec);
++    if (ec) return false;
++    ::chmod(p.c_str(), 0600);
++    return true;
++}
++
++#if defined(__APPLE__)
++constexpr const char* kMacKeychainService = "com.lixteen.eda.v2";
++
++bool ShouldUseMacFileVaultFallbackLocked()
++{
++    if (!PosixTestTarget().empty()) return true;
++    const char* envPath = std::getenv("LIXTEEN_CRED_FILE");
++    return envPath && *envPath;
++}
++
++std::string MacKeychainAccountForProvider(AiProviderKind provider)
++{
++    if (!PosixTestTarget().empty())
++    {
++        return PosixTestTarget() + "/" + std::string(ProviderSlug(provider));
++    }
++    return "AiProviderKey/" + std::string(ProviderSlug(provider));
++}
++
++bool MacKeychainWrite(const std::string& account, const std::string& secret, bool enabled)
++{
++    if (ShouldUseMacFileVaultFallbackLocked())
++    {
++        nlohmann::json vault = LoadPosixVaultLocked();
++        vault[account] = {{"key", secret}, {"enabled", enabled}};
++        return SavePosixVaultLocked(vault);
++    }
++    CFStringRef cfService = CFStringCreateWithCString(
++        kCFAllocatorDefault, kMacKeychainService, kCFStringEncodingUTF8);
++    CFStringRef cfAccount = CFStringCreateWithBytes(
++        kCFAllocatorDefault,
++        reinterpret_cast<const UInt8*>(account.data()),
++        static_cast<CFIndex>(account.size()),
++        kCFStringEncodingUTF8,
++        false);
++    const std::string payload = (enabled ? "1:" : "0:") + secret;
++    CFDataRef cfData = CFDataCreate(
++        kCFAllocatorDefault,
++        reinterpret_cast<const UInt8*>(payload.data()),
++        static_cast<CFIndex>(payload.size()));
++
++    CFMutableDictionaryRef query = CFDictionaryCreateMutable(
++        kCFAllocatorDefault, 0,
++        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
++    CFDictionarySetValue(query, kSecAttrService, cfService);
++    CFDictionarySetValue(query, kSecAttrAccount, cfAccount);
++
++    SecItemDelete(query);
++    CFDictionarySetValue(query, kSecValueData, cfData);
++    CFDictionarySetValue(query, kSecAttrAccessible, kSecAttrAccessibleAfterFirstUnlock);
++    const OSStatus st = SecItemAdd(query, nullptr);
++
++    CFRelease(query);
++    CFRelease(cfData);
++    CFRelease(cfAccount);
++    CFRelease(cfService);
++    return st == errSecSuccess;
++}
++
++bool MacKeychainRead(const std::string& account, std::string* out_secret, bool* out_enabled)
++{
++    if (ShouldUseMacFileVaultFallbackLocked())
++    {
++        const nlohmann::json vault = LoadPosixVaultLocked();
++        if (!vault.contains(account) || !vault[account].is_object()) return false;
++        const std::string key = vault[account].value("key", std::string());
++        if (key.empty()) return false;
++        if (out_enabled) *out_enabled = vault[account].value("enabled", true);
++        if (out_secret) *out_secret = key;
++        return true;
++    }
++    CFStringRef cfService = CFStringCreateWithCString(
++        kCFAllocatorDefault, kMacKeychainService, kCFStringEncodingUTF8);
++    CFStringRef cfAccount = CFStringCreateWithBytes(
++        kCFAllocatorDefault,
++        reinterpret_cast<const UInt8*>(account.data()),
++        static_cast<CFIndex>(account.size()),
++        kCFStringEncodingUTF8,
++        false);
++
++    CFMutableDictionaryRef query = CFDictionaryCreateMutable(
++        kCFAllocatorDefault, 0,
++        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
++    CFDictionarySetValue(query, kSecAttrService, cfService);
++    CFDictionarySetValue(query, kSecAttrAccount, cfAccount);
++    CFDictionarySetValue(query, kSecReturnData, kCFBooleanTrue);
++    CFDictionarySetValue(query, kSecMatchLimit, kSecMatchLimitOne);
++
++    CFTypeRef result = nullptr;
++    const OSStatus st = SecItemCopyMatching(query, &result);
++    bool ok = false;
++    if (st == errSecSuccess && result && CFGetTypeID(result) == CFDataGetTypeID())
++    {
++        CFDataRef data = static_cast<CFDataRef>(result);
++        const auto* ptr = reinterpret_cast<const char*>(CFDataGetBytePtr(data));
++        const std::size_t len = static_cast<std::size_t>(CFDataGetLength(data));
++        if (ptr && len >= 2 && (ptr[0] == '0' || ptr[0] == '1') && ptr[1] == ':')
++        {
++            if (out_enabled) *out_enabled = (ptr[0] == '1');
++            if (out_secret) out_secret->assign(ptr + 2, len - 2);
++            ok = true;
++        }
++        else if (ptr && len > 0)
++        {
++            if (out_enabled) *out_enabled = true;
++            if (out_secret) out_secret->assign(ptr, len);
++            ok = true;
++        }
++    }
++    if (result) CFRelease(result);
++    CFRelease(query);
++    CFRelease(cfAccount);
++    CFRelease(cfService);
++    return ok;
++}
++
++bool MacKeychainDelete(const std::string& account)
++{
++    if (ShouldUseMacFileVaultFallbackLocked())
++    {
++        nlohmann::json vault = LoadPosixVaultLocked();
++        vault.erase(account);
++        return SavePosixVaultLocked(vault);
++    }
++    CFStringRef cfService = CFStringCreateWithCString(
++        kCFAllocatorDefault, kMacKeychainService, kCFStringEncodingUTF8);
++    CFStringRef cfAccount = CFStringCreateWithBytes(
++        kCFAllocatorDefault,
++        reinterpret_cast<const UInt8*>(account.data()),
++        static_cast<CFIndex>(account.size()),
++        kCFStringEncodingUTF8,
++        false);
++
++    CFMutableDictionaryRef query = CFDictionaryCreateMutable(
++        kCFAllocatorDefault, 0,
++        &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
++    CFDictionarySetValue(query, kSecClass, kSecClassGenericPassword);
++    CFDictionarySetValue(query, kSecAttrService, cfService);
++    CFDictionarySetValue(query, kSecAttrAccount, cfAccount);
++
++    const OSStatus st = SecItemDelete(query);
++    CFRelease(query);
++    CFRelease(cfAccount);
++    CFRelease(cfService);
++    return st == errSecSuccess || st == errSecItemNotFound;
++}
++#endif
++#endif
++
+ }  // namespace
+ 
+ void SetCredentialTargetForTesting(std::string_view target_utf8)
+@@ -533,7 +753,8 @@ void SetCredentialTargetForTesting(std::string_view target_utf8)
+         IsTestingCredentialTargetActive() = true;
+     }
+ #else
+-    (void)target_utf8;
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    PosixTestTarget() = std::string(target_utf8);
+ #endif
+ }
+ 
+@@ -543,6 +764,9 @@ void ResetCredentialTarget()
+     std::lock_guard<std::mutex> lock(CredentialMutex());
+     ActiveCredentialTarget()          = kDefaultCredentialTarget;
+     IsTestingCredentialTargetActive() = false;
++#else
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    PosixTestTarget().clear();
+ #endif
+ }
+ 
+@@ -550,7 +774,6 @@ bool SaveApiKeyForProvider(AiProviderKind provider,
+                            std::string_view api_key,
+                            bool enabled)
+ {
+-#ifdef _WIN32
+     if (IsKeylessSubscriptionProvider(provider))
+     {
+         return false;
+@@ -560,26 +783,33 @@ bool SaveApiKeyForProvider(AiProviderKind provider,
+     {
+         return false;
+     }
++#ifdef _WIN32
+     std::lock_guard<std::mutex> lock(CredentialMutex());
+     EnsureLegacyKeysMigratedToProviderLocked();
+     const std::wstring target  = ResolveTargetForProviderLocked(provider);
+     const std::wstring comment = FormatProviderCredComment(provider, enabled);
+     return WriteCredTargetLocked(target, trimmed, comment);
++#elif defined(__APPLE__)
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    return MacKeychainWrite(MacKeychainAccountForProvider(provider), trimmed, enabled);
+ #else
+-    (void)provider;
+-    (void)api_key;
+-    (void)enabled;
+-    return false;
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    nlohmann::json vault = LoadPosixVaultLocked();
++    vault[std::string(ProviderSlug(provider))] = {
++        {"key", trimmed},
++        {"enabled", enabled},
++    };
++    return SavePosixVaultLocked(vault);
+ #endif
+ }
+ 
+ ModelApiKeyStatus GetProviderApiKeyStatus(AiProviderKind provider)
+ {
+-#ifdef _WIN32
+     if (IsKeylessSubscriptionProvider(provider))
+     {
+         return ModelApiKeyStatus::NotStored;
+     }
++#ifdef _WIN32
+     std::lock_guard<std::mutex> lock(CredentialMutex());
+     EnsureLegacyKeysMigratedToProviderLocked();
+     const std::wstring target  = ResolveTargetForProviderLocked(provider);
+@@ -593,19 +823,31 @@ ModelApiKeyStatus GetProviderApiKeyStatus(AiProviderKind provider)
+         return ModelApiKeyStatus::NotStored;
+     }
+     return enabled ? ModelApiKeyStatus::Enabled : ModelApiKeyStatus::Disabled;
++#elif defined(__APPLE__)
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    bool enabled = true;
++    if (!MacKeychainRead(MacKeychainAccountForProvider(provider), nullptr, &enabled))
++    {
++        return ModelApiKeyStatus::NotStored;
++    }
++    return enabled ? ModelApiKeyStatus::Enabled : ModelApiKeyStatus::Disabled;
+ #else
+-    (void)provider;
+-    return ModelApiKeyStatus::NotStored;
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    const nlohmann::json vault = LoadPosixVaultLocked();
++    const std::string slug(ProviderSlug(provider));
++    if (!vault.contains(slug) || !vault[slug].is_object()) return ModelApiKeyStatus::NotStored;
++    if (vault[slug].value("key", std::string()).empty()) return ModelApiKeyStatus::NotStored;
++    return vault[slug].value("enabled", true) ? ModelApiKeyStatus::Enabled : ModelApiKeyStatus::Disabled;
+ #endif
+ }
+ 
+ bool SetProviderApiKeyEnabled(AiProviderKind provider, bool enabled)
+ {
+-#ifdef _WIN32
+     if (IsKeylessSubscriptionProvider(provider))
+     {
+         return false;
+     }
++#ifdef _WIN32
+     std::lock_guard<std::mutex> lock(CredentialMutex());
+     EnsureLegacyKeysMigratedToProviderLocked();
+     const std::wstring target = ResolveTargetForProviderLocked(provider);
+@@ -618,10 +860,20 @@ bool SetProviderApiKeyEnabled(AiProviderKind provider, bool enabled)
+     const bool         ok      = WriteCredTargetLocked(target, secret, comment);
+     std::fill(secret.begin(), secret.end(), '\0');
+     return ok;
++#elif defined(__APPLE__)
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    std::string secret;
++    if (!MacKeychainRead(MacKeychainAccountForProvider(provider), &secret, nullptr)) return false;
++    const bool ok = MacKeychainWrite(MacKeychainAccountForProvider(provider), secret, enabled);
++    std::fill(secret.begin(), secret.end(), '\0');
++    return ok;
+ #else
+-    (void)provider;
+-    (void)enabled;
+-    return false;
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    nlohmann::json vault = LoadPosixVaultLocked();
++    const std::string slug(ProviderSlug(provider));
++    if (!vault.contains(slug) || !vault[slug].is_object()) return false;
++    vault[slug]["enabled"] = enabled;
++    return SavePosixVaultLocked(vault);
+ #endif
+ }
+ 
+@@ -630,11 +882,11 @@ bool LoadApiKeyForProvider(AiProviderKind provider,
+                            bool require_enabled)
+ {
+     out_key.clear();
+-#ifdef _WIN32
+     if (IsKeylessSubscriptionProvider(provider))
+     {
+         return false;
+     }
++#ifdef _WIN32
+     std::lock_guard<std::mutex> lock(CredentialMutex());
+     EnsureLegacyKeysMigratedToProviderLocked();
+     const std::wstring target  = ResolveTargetForProviderLocked(provider);
+@@ -656,10 +908,27 @@ bool LoadApiKeyForProvider(AiProviderKind provider,
+         return ReadCredTargetLocked(ActiveCredentialTarget(), out_key);
+     }
+     return false;
++#elif defined(__APPLE__)
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    bool enabled = true;
++    std::string secret;
++    if (!MacKeychainRead(MacKeychainAccountForProvider(provider), &secret, &enabled)) return false;
++    if (require_enabled && !enabled)
++    {
++        std::fill(secret.begin(), secret.end(), '\0');
++        return false;
++    }
++    out_key = std::move(secret);
++    return !out_key.empty();
+ #else
+-    (void)provider;
+-    (void)require_enabled;
+-    return false;
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    const nlohmann::json vault = LoadPosixVaultLocked();
++    const std::string slug(ProviderSlug(provider));
++    if (!vault.contains(slug) || !vault[slug].is_object()) return false;
++    const bool enabled = vault[slug].value("enabled", true);
++    if (require_enabled && !enabled) return false;
++    out_key = vault[slug].value("key", std::string());
++    return !out_key.empty();
+ #endif
+ }
+ 
+@@ -680,9 +949,15 @@ bool DeleteApiKeyForProvider(AiProviderKind provider)
+     const bool ok = DeleteCredTargetLocked(ResolveTargetForProviderLocked(provider));
+     DeleteLegacyCredsForProviderLocked(provider);
+     return ok;
++#elif defined(__APPLE__)
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    return MacKeychainDelete(MacKeychainAccountForProvider(provider));
+ #else
+-    (void)provider;
+-    return false;
++    std::lock_guard<std::mutex> lock(PosixCredMutex());
++    nlohmann::json vault = LoadPosixVaultLocked();
++    const std::string slug(ProviderSlug(provider));
++    vault.erase(slug);
++    return SavePosixVaultLocked(vault);
+ #endif
+ }
+ 
+@@ -692,7 +967,25 @@ std::vector<ModelApiKeyInfo> ListStoredProviderApiKeys()
+     std::lock_guard<std::mutex> lock(CredentialMutex());
+     return ListProviderCredsLocked();
+ #else
+-    return {};
++    constexpr AiProviderKind kAllProviders[] = {
++        AiProviderKind::GoogleGemini,
++        AiProviderKind::DeepSeek,
++        AiProviderKind::OpenAiCompatible,
++        AiProviderKind::AnthropicClaude,
++    };
++    std::vector<ModelApiKeyInfo> out;
++    for (AiProviderKind p : kAllProviders)
++    {
++        const auto st = GetProviderApiKeyStatus(p);
++        if (st != ModelApiKeyStatus::NotStored)
++        {
++            ModelApiKeyInfo info;
++            info.provider = p;
++            info.enabled  = (st == ModelApiKeyStatus::Enabled);
++            out.push_back(std::move(info));
++        }
++    }
++    return out;
+ #endif
+ }
+ 
+@@ -762,8 +1055,7 @@ bool SaveApiKey(std::string_view api_key)
+         trimmed,
+         FormatProviderCredComment(AiProviderKind::GoogleGemini, true));
+ #else
+-    (void)api_key;
+-    return false;
++    return SaveApiKeyForProvider(AiProviderKind::GoogleGemini, api_key, true);
+ #endif
+ }
+ 
+@@ -801,6 +1093,13 @@ bool LoadApiKey(std::string& out_key)
+     }
+     return false;
+ #else
++    for (const auto& it : ListStoredProviderApiKeys())
++    {
++        if (it.enabled && LoadApiKeyForProvider(it.provider, out_key, true))
++        {
++            return true;
++        }
++    }
+     return false;
+ #endif
+ }
+@@ -819,7 +1118,7 @@ bool HasStoredApiKey()
+     }
+     return !ListProviderCredsLocked().empty();
+ #else
+-    return false;
++    return !ListStoredProviderApiKeys().empty();
+ #endif
+ }
+ 
+@@ -860,7 +1159,7 @@ bool DeleteApiKey()
+     DeleteLegacyCredsForProviderLocked(AiProviderKind::GoogleGemini);
+     return ok;
+ #else
+-    return false;
++    return DeleteApiKeyForProvider(AiProviderKind::GoogleGemini);
+ #endif
+ }
+ 
+diff --git a/src/lixteen/compute_cli_main.cpp b/src/lixteen/compute_cli_main.cpp
+new file mode 100644
+index 0000000..4113f42
+--- /dev/null
++++ b/src/lixteen/compute_cli_main.cpp
+@@ -0,0 +1,659 @@
++#include "lixteen/agent/agent_core.h"
++#include "lixteen/agent/pcb_synthesis.h"
++#include "lixteen/ai/ai_check_engine.h"
++#include "lixteen/pcb/stackup_impedance.h"
++#include "lixteen/sim/ngspice_runner.h"
++#include "lixteen/sim/pi_solver.h"
++#include "lixteen/sim/rf_fdtd_solver.h"
++#include "lixteen/sim/si_solver.h"
++#include "lixteen/sim/thermal_solver.h"
++#include "lixteen/version.h"
++
++#include <nlohmann/json.hpp>
++
++#include <algorithm>
++#include <iostream>
++#include <sstream>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace
++{
++
++using json = nlohmann::json;
++
++json ReadStdinJson()
++{
++    std::ostringstream ss;
++    ss << std::cin.rdbuf();
++    const std::string raw = ss.str();
++    if (raw.empty())
++    {
++        return json::object();
++    }
++    json parsed = json::parse(raw, nullptr, false);
++    return parsed.is_discarded() ? json::object() : parsed;
++}
++
++int CmdInfo()
++{
++    using namespace lixteen::agent;
++    AgentToolRegistry reg;
++    RegisterCanonicalM51Tools(reg, [](std::string_view, std::string_view) -> AgentToolResult
++    {
++        return {false, "{}", ""};
++    });
++
++    json tools = json::array();
++    for (const auto& t : reg.ListTools())
++    {
++        tools.push_back({
++            {"name", t.name},
++            {"mutates_design", t.mutates_design},
++        });
++    }
++
++    const auto& presets = lixteen::pcb::BuiltInJlcpcbStackupPresets();
++    json preset_ids = json::array();
++    for (const auto& p : presets)
++    {
++        preset_ids.push_back({
++            {"id", p.id},
++            {"name", p.display_name},
++            {"copper_layers", p.copper_layers},
++            {"thickness_mm", p.nominal_thickness_mm},
++        });
++    }
++
++    std::string ngspicePath;
++    const bool ngspiceOk = lixteen::sim::IsNgspiceAvailable(&ngspicePath);
++
++    json out = {
++        {"ok", true},
++        {"version", std::string(lixteen::kVersion)},
++        {"canonical_mcp_tools_count", reg.ListTools().size()},
++        {"canonical_mcp_tools", tools},
++        {"stackup_presets_count", presets.size()},
++        {"stackup_presets", preset_ids},
++        {"ngspice_available", ngspiceOk},
++        {"ngspice_library", ngspicePath},
++#if defined(LIXTEEN_HAS_CURL) && LIXTEEN_HAS_CURL
++        {"libcurl_enabled", true},
++#else
++        {"libcurl_enabled", false},
++#endif
++        {"capabilities", {
++            "impedance", "thermal", "rf_fdtd", "si", "pi",
++            "ngspice", "autoroute", "mcp_tools", "selftest_posix",
++        }},
++    };
++    std::cout << out.dump(2) << "\n";
++    return 0;
++}
++
++int CmdImpedance(const json& req)
++{
++    using namespace lixteen::pcb;
++    StackupSnapshot stackup;
++    const std::string preset_id = req.value("preset_id", std::string("jlc_4l_jlc04161h_7628"));
++    if (const auto* preset = FindJlcpcbPresetById(preset_id))
++    {
++        stackup = preset->stackup;
++    }
++    else
++    {
++        stackup.NormalizeDefaultIfEmpty(req.value("copper_layers", 4));
++    }
++
++    ImpedanceSynthesisRequest sreq;
++    sreq.copper_layer_index = req.value("copper_layer_index", 0);
++    sreq.is_differential    = req.value("is_differential", false);
++    sreq.target_ohms        = req.value("target_ohms", sreq.is_differential ? 90.0 : 50.0);
++    sreq.preferred_gap_mm   = req.value("preferred_gap_mm", 0.15);
++    sreq.include_soldermask = req.value("include_soldermask", true);
++
++    const auto sres = SynthesizeImpedanceGeometry(stackup, sreq);
++
++    json out = {
++        {"ok", sres.ok},
++        {"preset_id", preset_id},
++        {"target_ohms", sreq.target_ohms},
++        {"is_differential", sreq.is_differential},
++        {"width_mm", sres.width_mm},
++        {"gap_mm", sres.gap_mm},
++        {"achieved_ohms", sres.achieved_ohms},
++        {"z0_single_ohms", sres.z0_single_ohms},
++        {"effective_er", sres.effective_er},
++        {"delay_ps_per_mm", sres.delay_ps_per_mm},
++        {"model", sres.resolved_model_label},
++        {"reference_layers", sres.reference_layers_label},
++        {"note", sres.note},
++    };
++    std::cout << out.dump(2) << "\n";
++    return sres.ok ? 0 : 1;
++}
++
++int CmdThermal(const json& req)
++{
++    using namespace lixteen::sim;
++    SimBoardSnapshot board;
++    board.project_name = req.value("project_name", std::string("colab_thermal_job"));
++    board.min_x_mm     = 0.0;
++    board.min_y_mm     = 0.0;
++    board.max_x_mm     = req.value("board_w_mm", 60.0);
++    board.max_y_mm     = req.value("board_h_mm", 40.0);
++    board.stackup.NormalizeDefaultIfEmpty(req.value("copper_layers", 4));
++    board.NormalizeStackupAndIndices();
++
++    ThermalAnalysisRequest treq;
++    treq.ambient_temp_c       = req.value("ambient_temp_c", 25.0);
++    treq.h_conv_top_w_m2k     = req.value("h_conv_top_w_m2k", 10.0);
++    treq.h_conv_bot_w_m2k     = req.value("h_conv_bot_w_m2k", 8.0);
++    treq.grid_nx              = req.value("grid_nx", 28);
++    treq.grid_ny              = req.value("grid_ny", 20);
++    treq.run_transient        = req.value("run_transient", true);
++    treq.transient_duration_s = req.value("transient_duration_s", 120.0);
++    treq.transient_steps      = req.value("transient_steps", 12);
++
++    if (req.contains("sources") && req["sources"].is_array() && !req["sources"].empty())
++    {
++        for (const auto& s : req["sources"])
++        {
++            ThermalPowerSourceSpec spec;
++            spec.ref            = s.value("ref", std::string("U1"));
++            spec.x_mm           = s.value("x_mm", board.max_x_mm * 0.5);
++            spec.y_mm           = s.value("y_mm", board.max_y_mm * 0.5);
++            spec.width_mm       = s.value("width_mm", 6.0);
++            spec.height_mm      = s.value("height_mm", 6.0);
++            spec.power_w        = s.value("power_w", 1.5);
++            spec.r_theta_jb_c_w = s.value("r_theta_jb_c_w", 15.0);
++            spec.tj_max_c       = s.value("tj_max_c", 125.0);
++            treq.explicit_sources.push_back(std::move(spec));
++        }
++    }
++    else
++    {
++        ThermalPowerSourceSpec def;
++        def.ref       = "U1_MCU";
++        def.x_mm      = board.max_x_mm * 0.5;
++        def.y_mm      = board.max_y_mm * 0.5;
++        def.width_mm  = 7.0;
++        def.height_mm = 7.0;
++        def.power_w   = req.value("power_w", 1.8);
++        treq.explicit_sources.push_back(def);
++    }
++
++    const ThermalAnalysisResult tres = RunThermalAnalysis(board, treq);
++
++    json comps = json::array();
++    for (const auto& c : tres.component_reports)
++    {
++        comps.push_back({
++            {"ref", c.ref},
++            {"power_w", c.power_w},
++            {"t_board_c", c.t_board_c},
++            {"t_junction_c", c.t_junction_c},
++            {"margin_c", c.margin_c},
++            {"over_temp", c.over_temp},
++        });
++    }
++
++    json out = {
++        {"ok", tres.ok},
++        {"solver_engine", tres.solver_engine},
++        {"elapsed_ms", tres.elapsed_ms},
++        {"error", tres.error},
++        {"ambient_temp_c", tres.ambient_temp_c},
++        {"total_power_w", tres.total_power_w},
++        {"max_board_temp_c", tres.max_board_temp_c},
++        {"avg_board_temp_c", tres.avg_board_temp_c},
++        {"max_junction_temp_c", tres.max_junction_temp_c},
++        {"fvm_nodes", tres.fvm_nodes},
++        {"fvm_layers", tres.fvm_layers},
++        {"solver_iterations", tres.solver_iterations},
++        {"over_temp_count", tres.over_temp_count},
++        {"component_reports", comps},
++    };
++    std::cout << out.dump(2) << "\n";
++    return tres.ok ? 0 : 1;
++}
++
++int CmdRfFdtd(const json& req)
++{
++    using namespace lixteen::sim;
++    SimBoardSnapshot board;
++    board.project_name = req.value("project_name", std::string("colab_rf_job"));
++    board.max_x_mm     = req.value("board_w_mm", 50.0);
++    board.max_y_mm     = req.value("board_h_mm", 35.0);
++    board.stackup.NormalizeDefaultIfEmpty(2);
++    board.NormalizeStackupAndIndices();
++
++    RfAntennaRequest rreq;
++    const std::string topo = req.value("topology", std::string("ifa_24ghz"));
++    if (topo == "meander_24ghz") rreq.topology = RfAntennaTopology::Meander24Ghz;
++    else if (topo == "patch")    rreq.topology = RfAntennaTopology::MicrostripPatch;
++    else if (topo == "dipole")   rreq.topology = RfAntennaTopology::HalfWaveDipole;
++    else                         rreq.topology = RfAntennaTopology::Ifa24Ghz;
++
++    rreq.center_freq_ghz   = req.value("center_freq_ghz", 2.45);
++    rreq.f_min_ghz         = req.value("f_min_ghz", 1.80);
++    rreq.f_max_ghz         = req.value("f_max_ghz", 3.20);
++    rreq.num_freq_points   = req.value("num_freq_points", 41);
++    rreq.fdtd_steps        = req.value("fdtd_steps", 360);
++    rreq.cell_mm           = req.value("cell_mm", 2.0);
++    rreq.antenna_length_mm = req.value("antenna_length_mm", 28.0);
++
++    const RfAntennaResult rres = RunRfAntennaFdtd(board, rreq);
++
++    json out = {
++        {"ok", rres.ok},
++        {"solver_engine", rres.solver_engine},
++        {"elapsed_ms", rres.elapsed_ms},
++        {"error", rres.error},
++        {"grid", {rres.grid_nx, rres.grid_ny, rres.grid_nz}},
++        {"time_steps", rres.time_steps},
++        {"stable", rres.stable},
++        {"resonant_freq_ghz", rres.resonant_freq_ghz},
++        {"min_s11_db", rres.min_s11_db},
++        {"min_vswr", rres.min_vswr},
++        {"bw_10db_mhz", rres.bw_10db_mhz},
++        {"peak_gain_dbi", rres.peak_gain_dbi},
++        {"radiation_efficiency_pct", rres.radiation_efficiency_pct},
++    };
++    std::cout << out.dump(2) << "\n";
++    return rres.ok ? 0 : 1;
++}
++
++int CmdSi(const json& req)
++{
++    using namespace lixteen::sim;
++    SimBoardSnapshot board;
++    board.project_name = req.value("project_name", std::string("colab_si_job"));
++    board.max_x_mm     = req.value("board_w_mm", 80.0);
++    board.max_y_mm     = req.value("board_h_mm", 50.0);
++    board.stackup.NormalizeDefaultIfEmpty(req.value("copper_layers", 4));
++    board.NormalizeStackupAndIndices();
++
++    SiAnalysisRequest sreq;
++    sreq.target_net        = req.value("target_net", std::string("DDR_DQ0"));
++    sreq.partner_net       = req.value("partner_net", std::string());
++    sreq.bit_rate_gbps     = req.value("bit_rate_gbps", 2.0);
++    sreq.v_swing_v         = req.value("v_swing_v", 1.8);
++    sreq.rise_time_ps      = req.value("rise_time_ps", 65.0);
++    sreq.driver_z_ohm      = req.value("driver_z_ohm", 50.0);
++    sreq.termination_z_ohm = req.value("termination_z_ohm", 50.0);
++    sreq.rx_cap_pf         = req.value("rx_cap_pf", 1.2);
++    sreq.prbs_bits         = req.value("prbs_bits", 20);
++
++    if (req.contains("segments") && req["segments"].is_array() && !req["segments"].empty())
++    {
++        for (const auto& seg : req["segments"])
++        {
++            SiChannelSegment s;
++            s.length_mm           = seg.value("length_mm", 25.0);
++            s.width_mm            = seg.value("width_mm", 0.18);
++            s.z0_ohm              = seg.value("z0_ohm", 50.0);
++            s.eff_er              = seg.value("eff_er", 3.8);
++            s.td_ps_per_mm        = seg.value("td_ps_per_mm", 6.5);
++            s.loss_tangent        = seg.value("loss_tangent", 0.02);
++            s.has_end_via         = seg.value("has_end_via", false);
++            s.via_stub_mm         = seg.value("via_stub_mm", 0.0);
++            s.crosses_plane_split = seg.value("crosses_plane_split", false);
++            sreq.explicit_segments.push_back(std::move(s));
++        }
++    }
++    else
++    {
++        SiChannelSegment seg1;
++        seg1.length_mm   = req.value("length_mm", 45.0);
++        seg1.z0_ohm      = req.value("z0_ohm", 50.0);
++        seg1.has_end_via = req.value("has_via", true);
++        seg1.via_stub_mm = req.value("via_stub_mm", 0.45);
++        sreq.explicit_segments.push_back(seg1);
++
++        SiChannelSegment seg2;
++        seg2.length_mm = 20.0;
++        seg2.z0_ohm    = req.value("z0_ohm", 50.0);
++        sreq.explicit_segments.push_back(seg2);
++    }
++
++    const SiAnalysisResult res = RunSiAnalysis(board, sreq);
++
++    json out = {
++        {"ok", res.ok},
++        {"solver_engine", res.solver_engine},
++        {"elapsed_ms", res.elapsed_ms},
++        {"error", res.error},
++        {"net_name", res.net_name},
++        {"total_length_mm", res.total_length_mm},
++        {"total_delay_ps", res.total_delay_ps},
++        {"nominal_z0_ohm", res.nominal_z0_ohm},
++        {"tdr_z_min_ohm", res.tdr_z_min_ohm},
++        {"tdr_z_max_ohm", res.tdr_z_max_ohm},
++        {"eye_height_mv", res.eye_height_mv},
++        {"eye_width_ps", res.eye_width_ps},
++        {"eye_width_ui", res.eye_width_ui},
++        {"jitter_pp_ps", res.jitter_pp_ps},
++        {"bw_3db_ghz", res.bw_3db_ghz},
++        {"s21_nyquist_db", res.s21_nyquist_db},
++        {"worst_s11_inband_db", res.worst_s11_inband_db},
++        {"discontinuity_count", res.discontinuities.size()},
++    };
++    std::cout << out.dump(2) << "\n";
++    return res.ok ? 0 : 1;
++}
++
++int CmdPi(const json& req)
++{
++    using namespace lixteen::sim;
++    SimBoardSnapshot board;
++    board.project_name = req.value("project_name", std::string("colab_pi_job"));
++    board.min_x_mm     = 0.0;
++    board.min_y_mm     = 0.0;
++    board.max_x_mm     = req.value("board_w_mm", 60.0);
++    board.max_y_mm     = req.value("board_h_mm", 40.0);
++    board.stackup.NormalizeDefaultIfEmpty(req.value("copper_layers", 4));
++    board.NormalizeStackupAndIndices();
++
++    // Provide a default power plane zone on In2.Cu if caller passes a parametric request
++    SimZonePolygon pwrZone;
++    pwrZone.uuid         = "z_pwr_0";
++    pwrZone.net_name     = req.value("power_net", std::string("+3V3"));
++    pwrZone.layer_name   = "In2.Cu";
++    pwrZone.cu_layer_idx = (board.stackup.copper_layer_count >= 3) ? 2 : 0;
++    pwrZone.is_filled    = true;
++    pwrZone.min_x_mm     = 2.0;
++    pwrZone.min_y_mm     = 2.0;
++    pwrZone.max_x_mm     = board.max_x_mm - 2.0;
++    pwrZone.max_y_mm     = board.max_y_mm - 2.0;
++    board.zones.push_back(pwrZone);
++
++    PiAnalysisRequest preq;
++    preq.power_net         = pwrZone.net_name;
++    preq.nominal_voltage_v = req.value("nominal_voltage_v", 3.3);
++    preq.total_load_a      = req.value("total_load_a", 2.5);
++    preq.board_temp_c      = req.value("board_temp_c", 55.0);
++    preq.grid_nx           = req.value("grid_nx", 32);
++    preq.grid_ny           = req.value("grid_ny", 24);
++
++    if (req.contains("sinks") && req["sinks"].is_array() && !req["sinks"].empty())
++    {
++        for (const auto& s : req["sinks"])
++        {
++            PiLoadSinkSpec sink;
++            sink.ref       = s.value("ref", std::string("U1"));
++            sink.x_mm      = s.value("x_mm", board.max_x_mm * 0.7);
++            sink.y_mm      = s.value("y_mm", board.max_y_mm * 0.5);
++            sink.current_a = s.value("current_a", 1.0);
++            preq.explicit_sinks.push_back(std::move(sink));
++        }
++    }
++    else
++    {
++        PiLoadSinkSpec sink;
++        sink.ref       = "U1_SOC";
++        sink.x_mm      = board.max_x_mm * 0.75;
++        sink.y_mm      = board.max_y_mm * 0.5;
++        sink.current_a = preq.total_load_a;
++        preq.explicit_sinks.push_back(sink);
++    }
++
++    PiDecapSpec c1;
++    c1.ref = "C1_10uF"; c1.c_f = 10e-6; c1.esr_ohm = 0.008; c1.esl_h = 0.7e-9;
++    PiDecapSpec c2;
++    c2.ref = "C2_100nF"; c2.c_f = 100e-9; c2.esr_ohm = 0.020; c2.esl_h = 0.4e-9;
++    preq.explicit_decaps = {c1, c2};
++
++    const PiAnalysisResult res = RunPiAnalysis(board, preq);
++
++    json out = {
++        {"ok", res.ok},
++        {"solver_engine", res.solver_engine},
++        {"elapsed_ms", res.elapsed_ms},
++        {"error", res.error},
++        {"power_net", res.power_net},
++        {"nominal_voltage_v", res.nominal_voltage_v},
++        {"total_current_a", res.total_current_a},
++        {"effective_dc_r_mohm", res.effective_dc_r_mohm},
++        {"min_voltage_v", res.min_voltage_v},
++        {"max_ir_drop_mv", res.max_ir_drop_mv},
++        {"max_ir_drop_pct", res.max_ir_drop_pct},
++        {"dcir_unknowns", res.dcir_unknowns},
++        {"dcir_iterations", res.dcir_iterations},
++        {"z_target_ohm", res.z_target_ohm},
++        {"z_peak_ohm", res.z_peak_ohm},
++        {"z_peak_freq_mhz", res.z_peak_freq_mhz},
++        {"pdn_meets_target", res.pdn_meets_target},
++        {"decap_count", res.decap_count},
++    };
++    std::cout << out.dump(2) << "\n";
++    return res.ok ? 0 : 1;
++}
++
++int CmdNgspice(const json& req)
++{
++    using namespace lixteen::sim;
++    const std::string defaultNetlist =
++        "* Lixteen Colab RC Low-Pass Step Response\n"
++        "V1 in 0 PULSE(0 3.3 0 1n 1n 50u 100u)\n"
++        "R1 in out 1k\n"
++        "C1 out 0 10n\n"
++        ".end\n";
++
++    const std::string netlist = req.value("netlist", defaultNetlist);
++    std::vector<std::string> commands;
++    if (req.contains("commands") && req["commands"].is_array())
++    {
++        for (const auto& c : req["commands"])
++        {
++            if (c.is_string()) commands.push_back(c.get<std::string>());
++        }
++    }
++    if (commands.empty())
++    {
++        commands = {"tran 0.5u 50u"};
++    }
++
++    std::vector<std::string> vectors;
++    if (req.contains("vectors") && req["vectors"].is_array())
++    {
++        for (const auto& v : req["vectors"])
++        {
++            if (v.is_string()) vectors.push_back(v.get<std::string>());
++        }
++    }
++    if (vectors.empty())
++    {
++        vectors = {"time", "v(in)", "v(out)"};
++    }
++
++    const NgspiceRunResult res = RunNgspiceNetlist(netlist, commands, vectors);
++
++    json vecSummary = json::object();
++    for (const auto& [name, vd] : res.vectors)
++    {
++        const std::size_t n = vd.is_complex ? vd.complex_values.size() : vd.real_values.size();
++        json sample = json::array();
++        if (!vd.is_complex && !vd.real_values.empty())
++        {
++            const std::size_t step = std::max<std::size_t>(1, n / 10);
++            for (std::size_t i = 0; i < n && sample.size() < 12; i += step)
++            {
++                sample.push_back(vd.real_values[i]);
++            }
++            if (n > 1) sample.push_back(vd.real_values.back());
++        }
++        vecSummary[name] = {
++            {"count", n},
++            {"is_complex", vd.is_complex},
++            {"first", (!vd.is_complex && !vd.real_values.empty()) ? vd.real_values.front() : 0.0},
++            {"last", (!vd.is_complex && !vd.real_values.empty()) ? vd.real_values.back() : 0.0},
++            {"samples", sample},
++        };
++    }
++
++    json out = {
++        {"ok", res.ok},
++        {"dll_path", res.dll_path},
++        {"ngspice_version", res.ngspice_version},
++        {"elapsed_ms", res.elapsed_ms},
++        {"error", res.error},
++        {"vectors", vecSummary},
++    };
++    std::cout << out.dump(2) << "\n";
++    return res.ok ? 0 : 1;
++}
++
++int CmdAutoroute(const json& req)
++{
++    using namespace lixteen::agent;
++    PcbOutlineSpec outline;
++    outline.shape     = "rect";
++    outline.x_mm      = req.value("origin_x_mm", 0.0);
++    outline.y_mm      = req.value("origin_y_mm", 0.0);
++    outline.width_mm  = req.value("board_w_mm", 40.0);
++    outline.height_mm = req.value("board_h_mm", 30.0);
++
++    std::vector<PcbRouterPadInput> pads;
++    if (req.contains("pads") && req["pads"].is_array() && !req["pads"].empty())
++    {
++        for (const auto& p : req["pads"])
++        {
++            PcbRouterPadInput pad;
++            pad.ref       = p.value("ref", std::string("U1"));
++            pad.pad_number = p.value("pad", std::string("1"));
++            pad.x_mm      = p.value("x_mm", 5.0);
++            pad.y_mm      = p.value("y_mm", 5.0);
++            pad.size_x_mm = p.value("size_x_mm", 0.8);
++            pad.size_y_mm = p.value("size_y_mm", 0.8);
++            pad.net_name  = p.value("net", std::string("NET1"));
++            pad.copper_layers = {"F.Cu"};
++            pads.push_back(std::move(pad));
++        }
++    }
++    else
++    {
++        // Demo 3-net routing benchmark (SPI_CLK, SPI_MOSI, +3V3)
++        auto addPad = [&](const char* ref, const char* num, double x, double y, const char* net)
++        {
++            PcbRouterPadInput p;
++            p.ref = ref; p.pad_number = num; p.x_mm = x; p.y_mm = y;
++            p.size_x_mm = 0.8; p.size_y_mm = 0.8; p.net_name = net;
++            p.copper_layers = {"F.Cu"};
++            pads.push_back(std::move(p));
++        };
++        addPad("U1", "1", 8.0, 10.0, "SPI_CLK");
++        addPad("U2", "1", 30.0, 10.0, "SPI_CLK");
++        addPad("U1", "2", 8.0, 13.0, "SPI_MOSI");
++        addPad("U2", "2", 30.0, 16.0, "SPI_MOSI");
++        addPad("U1", "3", 8.0, 18.0, "+3V3");
++        addPad("U2", "3", 30.0, 12.0, "+3V3");
++    }
++
++    PcbAutorouteOptions opts;
++    opts.grid_step_mm            = req.value("grid_step_mm", 0.25);
++    opts.default_track_width_mm  = req.value("track_width_mm", 0.25);
++    opts.default_clearance_mm    = req.value("clearance_mm", 0.20);
++    opts.allow_vias              = req.value("allow_vias", true);
++    opts.stackup.NormalizeDefaultIfEmpty(2);
++
++    const PcbAutorouteResult res = AutoroutePcbNets(outline, pads, {}, {}, opts);
++
++    json summaries = json::array();
++    for (const auto& s : res.net_summaries)
++    {
++        summaries.push_back({
++            {"net_name", s.net_name},
++            {"routed", s.routed},
++            {"track_count", s.track_count},
++            {"via_count", s.via_count},
++            {"length_mm", s.length_mm},
++            {"note", s.note},
++        });
++    }
++
++    json tracks = json::array();
++    for (const auto& t : res.tracks)
++    {
++        tracks.push_back({
++            {"x1_mm", t.x1_mm}, {"y1_mm", t.y1_mm},
++            {"x2_mm", t.x2_mm}, {"y2_mm", t.y2_mm},
++            {"width_mm", t.width_mm}, {"layer", t.layer}, {"net", t.net_name},
++        });
++    }
++
++    json out = {
++        {"ok", res.unrouted_nets == 0 && res.routed_nets > 0},
++        {"total_nets", res.total_nets},
++        {"routed_nets", res.routed_nets},
++        {"unrouted_nets", res.unrouted_nets},
++        {"track_segments", res.tracks.size()},
++        {"via_count", res.vias.size()},
++        {"corners_mitered", res.corners_mitered},
++        {"net_summaries", summaries},
++        {"tracks", tracks},
++    };
++    std::cout << out.dump(2) << "\n";
++    return (res.routed_nets > 0) ? 0 : 1;
++}
++
++int CmdSelfTestPosix()
++{
++    using namespace lixteen::ai;
++    SetCredentialTargetForTesting("selftest_posix_vault");
++    const bool saved   = SaveApiKeyForProvider(AiProviderKind::GoogleGemini, "lx_test_key_12345", true);
++    std::string loaded;
++    const bool readOk  = LoadApiKeyForProvider(AiProviderKind::GoogleGemini, loaded, true) && loaded == "lx_test_key_12345";
++    const bool disOk   = SetProviderApiKeyEnabled(AiProviderKind::GoogleGemini, false);
++    std::string loadedDis;
++    const bool blocked = !LoadApiKeyForProvider(AiProviderKind::GoogleGemini, loadedDis, true);
++    const bool delOk   = DeleteApiKeyForProvider(AiProviderKind::GoogleGemini);
++    ResetCredentialTarget();
++
++    std::string ngPath;
++    const bool ngOk = lixteen::sim::IsNgspiceAvailable(&ngPath);
++#if defined(LIXTEEN_HAS_CURL) && LIXTEEN_HAS_CURL
++    const bool curlOk = true;
++#else
++    const bool curlOk = false;
++#endif
++
++    const bool allOk = saved && readOk && disOk && blocked && delOk && curlOk;
++    json out = {
++        {"ok", allOk},
++        {"credential_store_roundtrip", saved && readOk && disOk && blocked && delOk},
++        {"libcurl_enabled", curlOk},
++        {"ngspice_available", ngOk},
++        {"ngspice_library", ngPath},
++    };
++    std::cout << out.dump(2) << "\n";
++    return allOk ? 0 : 1;
++}
++
++}  // namespace
++
++int main(int argc, char** argv)
++{
++    if (argc < 2)
++    {
++        std::cerr << "Usage: lixteen-compute-cli <info|impedance|thermal|rf_fdtd|si|pi|ngspice|autoroute|selftest_posix>\n";
++        return 2;
++    }
++
++    const std::string_view cmd(argv[1]);
++    if (cmd == "info") return CmdInfo();
++    if (cmd == "selftest_posix") return CmdSelfTestPosix();
++
++    const json req = ReadStdinJson();
++    if (cmd == "impedance") return CmdImpedance(req);
++    if (cmd == "thermal")   return CmdThermal(req);
++    if (cmd == "rf_fdtd")   return CmdRfFdtd(req);
++    if (cmd == "si")        return CmdSi(req);
++    if (cmd == "pi")        return CmdPi(req);
++    if (cmd == "ngspice")   return CmdNgspice(req);
++    if (cmd == "autoroute") return CmdAutoroute(req);
++
++    std::cerr << "Unknown command: " << cmd << "\n";
++    return 2;
++}
+diff --git a/src/lixteen/library/lcsc_easyeda_converter.cpp b/src/lixteen/library/lcsc_easyeda_converter.cpp
+index 49622ed..75f3a92 100644
+--- a/src/lixteen/library/lcsc_easyeda_converter.cpp
++++ b/src/lixteen/library/lcsc_easyeda_converter.cpp
+@@ -3,6 +3,7 @@
+ 
+ #include <algorithm>
+ #include <cctype>
++#include <charconv>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+diff --git a/src/lixteen/library/lcsc_importer.cpp b/src/lixteen/library/lcsc_importer.cpp
+index 2f3f1f1..bd9bcc1 100644
+--- a/src/lixteen/library/lcsc_importer.cpp
++++ b/src/lixteen/library/lcsc_importer.cpp
+@@ -26,6 +26,8 @@
+ #endif
+ #include <windows.h>
+ #include <winhttp.h>
++#elif defined(LIXTEEN_HAS_CURL) && LIXTEEN_HAS_CURL
++#include <curl/curl.h>
+ #endif
+ 
+ #include <algorithm>
+@@ -261,9 +263,117 @@ SimpleHttpResult HttpRequestWinHttp(const wchar_t*     method,
+     res.ok   = (res.status_code >= 200 && res.status_code < 300);
+     if (!res.ok) res.error = "HTTP " + std::to_string(res.status_code);
+     return res;
++#elif defined(LIXTEEN_HAS_CURL) && LIXTEEN_HAS_CURL
++    std::string ssrfErr;
++    if (!lixteen::ai::IsPublicHttpUrlForAiFetch(url, &ssrfErr))
++    {
++        res.error = ssrfErr.empty() ? "安全策略已阻止不安全的网络地址" : ssrfErr;
++        return res;
++    }
++    if (url.rfind("https://", 0) != 0)
++    {
++        res.error = "仅允许使用安全 HTTPS 地址: " + url;
++        return res;
++    }
++
++    struct CurlGlobalInit
++    {
++        CurlGlobalInit() { curl_global_init(CURL_GLOBAL_DEFAULT); }
++    };
++    static CurlGlobalInit s_curlInit;
++
++    CURL* curl = curl_easy_init();
++    if (!curl)
++    {
++        res.error = "curl_easy_init 失败";
++        return res;
++    }
++
++    struct WriteCtx
++    {
++        std::string* body      = nullptr;
++        std::size_t  max_bytes = 0;
++        bool         oversized = false;
++    };
++    std::string body;
++    WriteCtx    wctx{&body, max_bytes, false};
++
++    auto writeCb = +[](char* ptr, std::size_t size, std::size_t nmemb, void* userdata) -> std::size_t
++    {
++        const std::size_t bytes = size * nmemb;
++        auto* ctx = static_cast<WriteCtx*>(userdata);
++        if (!ctx || !ctx->body) return 0;
++        if (ctx->body->size() >= ctx->max_bytes || bytes > ctx->max_bytes - ctx->body->size())
++        {
++            ctx->oversized = true;
++            return 0;
++        }
++        ctx->body->append(ptr, bytes);
++        return bytes;
++    };
++
++    curl_slist* hdrs = nullptr;
++    hdrs = curl_slist_append(hdrs, "Accept: application/json, text/plain, */*");
++    hdrs = curl_slist_append(hdrs, "Accept-Encoding: identity");
++    if (content_type && content_type[0] != L'\0')
++    {
++        std::string ct;
++        for (const wchar_t* p = content_type; *p; ++p)
++        {
++            ct.push_back(static_cast<char>(*p & 0x7F));
++        }
++        hdrs = curl_slist_append(hdrs, ("Content-Type: " + ct).c_str());
++    }
++
++    const bool isPost = (method && method[0] == L'P');
++    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
++    curl_easy_setopt(curl, CURLOPT_USERAGENT, "LixteenEDA/1.0 (macOS/Linux)");
++    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
++    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
++    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(std::max(1000, timeout_ms)));
++    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(std::max(1000, std::min(timeout_ms, 15000))));
++    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
++    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
++    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeCb);
++    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &wctx);
++    if (isPost)
++    {
++        curl_easy_setopt(curl, CURLOPT_POST, 1L);
++        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, post_body.data());
++        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, static_cast<long>(post_body.size()));
++    }
++
++    const CURLcode cc = curl_easy_perform(curl);
++    long httpCode = 0;
++    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
++    char* respCt = nullptr;
++    if (curl_easy_getinfo(curl, CURLINFO_CONTENT_TYPE, &respCt) == CURLE_OK && respCt)
++    {
++        res.content_type = respCt;
++    }
++
++    curl_slist_free_all(hdrs);
++    curl_easy_cleanup(curl);
++
++    if (wctx.oversized)
++    {
++        res.error = "服务器响应体积超出限制";
++        return res;
++    }
++    if (cc != CURLE_OK)
++    {
++        res.error = std::string("libcurl 请求失败: ") + curl_easy_strerror(cc);
++        return res;
++    }
++
++    res.status_code = static_cast<int>(httpCode);
++    res.body        = std::move(body);
++    res.ok          = (res.status_code >= 200 && res.status_code < 300);
++    if (!res.ok) res.error = "HTTP " + std::to_string(res.status_code);
++    return res;
+ #else
+     (void)method; (void)url; (void)content_type; (void)post_body; (void)timeout_ms; (void)max_bytes;
+-    res.error = "当前平台未启用 WinHTTP";
++    res.error = "当前平台未启用 WinHTTP 或 libcurl";
+     return res;
+ #endif
+ }
+diff --git a/src/lixteen/library/library_quality_auditor.cpp b/src/lixteen/library/library_quality_auditor.cpp
+index 682181a..26b2411 100644
+--- a/src/lixteen/library/library_quality_auditor.cpp
++++ b/src/lixteen/library/library_quality_auditor.cpp
+@@ -6,6 +6,7 @@
+ #include <cctype>
+ #include <cmath>
+ #include <cstdlib>
++#include <cstring>
+ #include <fstream>
+ #include <map>
+ #include <set>
+diff --git a/src/lixteen/mcp_server_main.cpp b/src/lixteen/mcp_server_main.cpp
+index 55e5f84..3083656 100644
+--- a/src/lixteen/mcp_server_main.cpp
++++ b/src/lixteen/mcp_server_main.cpp
+@@ -27,8 +27,13 @@ bool RunMcpBridgeSelfTest()
+ {
+     using namespace lixteen::agent;
+ 
++#ifdef _WIN32
+     const std::string pipe_name =
+         "\\\\.\\pipe\\lixteen-eda-mcp-selftest-" + GenerateSessionTokenHex(6);
++#else
++    const std::string pipe_name =
++        "/tmp/lixteen-eda-mcp-selftest-" + GenerateSessionTokenHex(6) + ".sock";
++#endif
+     const std::string good_token = GenerateSessionTokenHex(16);
+ 
+     LocalNamedPipeServer server;
+@@ -127,12 +132,13 @@ bool RunMcpBridgeSelfTest()
+ namespace
+ {
+ 
+-std::string ReadEnvVarCopy(const char* name)
++[[maybe_unused]] std::string ReadEnvVarCopy(const char* name)
+ {
+     if (!name || !*name)
+     {
+         return {};
+     }
++#ifdef _WIN32
+     char* raw = nullptr;
+     std::size_t len = 0;
+     if (_dupenv_s(&raw, &len, name) != 0 || !raw)
+@@ -142,6 +148,10 @@ std::string ReadEnvVarCopy(const char* name)
+     std::string out(raw);
+     std::free(raw);
+     return out;
++#else
++    const char* raw = std::getenv(name);
++    return raw ? std::string(raw) : std::string{};
++#endif
+ }
+ 
+ #ifdef _WIN32
+diff --git a/src/lixteen/sim/ngspice_runner.cpp b/src/lixteen/sim/ngspice_runner.cpp
+index 7f200dc..a434262 100644
+--- a/src/lixteen/sim/ngspice_runner.cpp
++++ b/src/lixteen/sim/ngspice_runner.cpp
+@@ -15,6 +15,9 @@
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
++#else
++#include <cstdlib>
++#include <dlfcn.h>
+ #endif
+ 
+ namespace lixteen::sim
+@@ -136,6 +139,8 @@ struct NgspiceDllState
+     NgspiceCaptureCtx* active_ctx = nullptr;
+ #ifdef _WIN32
+     HMODULE          hmod = nullptr;
++#else
++    void*            dl_handle = nullptr;
+ #endif
+     FnNgSpiceInit    pInit    = nullptr;
+     FnNgSpiceCirc    pCirc    = nullptr;
+@@ -236,8 +241,62 @@ struct NgspiceDllState
+         loaded = true;
+         return true;
+ #else
+-        errOut = "Dynamic ngspice.dll loader is implemented for Windows x64";
+-        return false;
++        std::vector<std::string> candidates;
++        if (const char* envLib = std::getenv("LIXTEEN_NGSPICE_LIB"); envLib && *envLib)
++        {
++            candidates.emplace_back(envLib);
++        }
++#if defined(__APPLE__)
++        candidates.emplace_back("@executable_path/../Frameworks/libngspice.0.dylib");
++        candidates.emplace_back("@executable_path/../Frameworks/libngspice.dylib");
++        candidates.emplace_back("/opt/homebrew/lib/libngspice.0.dylib");
++        candidates.emplace_back("/opt/homebrew/lib/libngspice.dylib");
++        candidates.emplace_back("/usr/local/lib/libngspice.0.dylib");
++        candidates.emplace_back("/usr/local/lib/libngspice.dylib");
++        candidates.emplace_back("libngspice.0.dylib");
++        candidates.emplace_back("libngspice.dylib");
++#else
++        candidates.emplace_back("libngspice.so.0");
++        candidates.emplace_back("libngspice.so");
++        candidates.emplace_back("/usr/lib/x86_64-linux-gnu/libngspice.so.0");
++        candidates.emplace_back("/usr/lib/aarch64-linux-gnu/libngspice.so.0");
++        candidates.emplace_back("/usr/local/lib/libngspice.so.0");
++#endif
++        for (const auto& c : candidates)
++        {
++            void* handle = ::dlopen(c.c_str(), RTLD_NOW | RTLD_LOCAL);
++            if (handle)
++            {
++                dl_handle = handle;
++                dll_path  = c;
++                break;
++            }
++        }
++        if (!dl_handle)
++        {
++            errOut = "Unable to locate or load libngspice shared library (install libngspice0 / brew install ngspice)";
++            return false;
++        }
++        pInit    = reinterpret_cast<FnNgSpiceInit>(::dlsym(dl_handle, "ngSpice_Init"));
++        pCirc    = reinterpret_cast<FnNgSpiceCirc>(::dlsym(dl_handle, "ngSpice_Circ"));
++        pCmd     = reinterpret_cast<FnNgSpiceCommand>(::dlsym(dl_handle, "ngSpice_Command"));
++        pVecInfo = reinterpret_cast<FnNgGetVecInfo>(::dlsym(dl_handle, "ngGet_Vec_Info"));
++        pCurPlot = reinterpret_cast<FnNgSpiceCurPlot>(::dlsym(dl_handle, "ngSpice_CurPlot"));
++        pAllVecs = reinterpret_cast<FnNgSpiceAllVecs>(::dlsym(dl_handle, "ngSpice_AllVecs"));
++        if (!pInit || !pCirc || !pCmd || !pVecInfo)
++        {
++            errOut = "Loaded libngspice is missing required sharedspice exports";
++            return false;
++        }
++        if (!initialized)
++        {
++            ScopedCLocale cloc;
++            pInit(&StaticSendChar, &CbSendStat, &StaticControlledExit,
++                  &CbSendData, &CbSendInitData, &CbBGThreadRunning, this);
++            initialized = true;
++        }
++        loaded = true;
++        return true;
+ #endif
+     }
+ };
+diff --git a/src/lixteen/update/auto_updater.cpp b/src/lixteen/update/auto_updater.cpp
+index 047d92e..b15705f 100644
+--- a/src/lixteen/update/auto_updater.cpp
++++ b/src/lixteen/update/auto_updater.cpp
+@@ -14,12 +14,15 @@
+ #pragma warning(pop)
+ #endif
+ 
++#ifdef _WIN32
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <bcrypt.h>
+ #include <winhttp.h>
++#include <shellapi.h>
++#endif
+ 
+ #include <algorithm>
+ #include <array>
+@@ -34,10 +37,6 @@
+ #include <thread>
+ #include <vector>
+ 
+-#ifdef _WIN32
+-#include <shellapi.h>
+-#endif
+-
+ namespace lixteen::update
+ {
+ namespace
+@@ -46,6 +45,7 @@ namespace
+ using lixteen::util::ToLowerAscii;
+ using lixteen::util::TrimAscii;
+ 
++#ifdef _WIN32
+ std::wstring Utf8ToWide(std::string_view aUtf8)
+ {
+     if (aUtf8.empty())
+@@ -585,6 +585,21 @@ WinHttpGetOutcome ExecuteWinHttpGet(
+ 
+     return out;
+ }
++#else
++bool IsAllowedManifestOrDownloadUrl(const std::string& aUrl, std::string* aOutReason = nullptr)
++{
++    const std::string low = ToLowerAscii(TrimAscii(aUrl));
++    if (low.rfind("https://", 0) == 0)
++    {
++        return true;
++    }
++    if (aOutReason)
++    {
++        *aOutReason = "更新地址必须使用 HTTPS 协议";
++    }
++    return false;
++}
++#endif
+ 
+ bool ParseNonNegIntStrict(std::string_view aText, int& aOutVal)
+ {
+@@ -818,6 +833,7 @@ std::string ResolveUpdateManifestUrl(std::string_view aOverrideUrl)
+     {
+         return trimmed;
+     }
++#ifdef _WIN32
+     if (const wchar_t* envUrl = _wgetenv(L"LIXTEEN_UPDATE_MANIFEST_URL"))
+     {
+         const std::string fromEnv = TrimAscii(WideToUtf8(envUrl));
+@@ -826,6 +842,16 @@ std::string ResolveUpdateManifestUrl(std::string_view aOverrideUrl)
+             return fromEnv;
+         }
+     }
++#else
++    if (const char* envUrl = std::getenv("LIXTEEN_UPDATE_MANIFEST_URL"))
++    {
++        const std::string fromEnv = TrimAscii(envUrl);
++        if (!fromEnv.empty())
++        {
++            return fromEnv;
++        }
++    }
++#endif
+     return std::string(kDefaultUpdateManifestUrl);
+ }
+ 
+@@ -910,6 +936,7 @@ bool ParseUpdateManifestJson(std::string_view aJsonText,
+     return true;
+ }
+ 
++#ifdef _WIN32
+ std::string ComputeFileSha256Hex(const std::filesystem::path& aFilePath,
+                                  std::string*                 aOutError)
+ {
+@@ -2422,5 +2449,74 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
+     ::CloseHandle(pi.hProcess);
+     return true;
+ }
++#else
++std::string ComputeFileSha256Hex(const std::filesystem::path& aFilePath,
++                                 std::string*                 aOutError)
++{
++    (void)aFilePath;
++    if (aOutError)
++    {
++        *aOutError = "SHA-256 verification on POSIX uses CommonCrypto (macOS) / OpenSSL (Linux) via platform adapter";
++    }
++    return {};
++}
++
++UpdateCheckResult CheckForUpdates(std::string_view aCurrentVersion,
++                                  std::string_view aManifestUrlOverride,
++                                  int              aTimeoutMs)
++{
++    (void)aTimeoutMs;
++    UpdateCheckResult res;
++    res.current_version       = TrimAscii(aCurrentVersion);
++    res.resolved_manifest_url = ResolveUpdateManifestUrl(aManifestUrlOverride);
++    res.error_message         = "Use Sparkle (macOS) or Colab/package updater on POSIX";
++    return res;
++}
++
++std::filesystem::path ResolveCachedInstallerPath(const UpdateManifest&        aManifest,
++                                                 const std::filesystem::path& aCacheDir)
++{
++    const std::string safeVer = SanitizeVersionForFileName(aManifest.version);
++#if defined(__APPLE__)
++    return aCacheDir / ("LixteenEDA-" + safeVer + ".dmg");
++#else
++    return aCacheDir / ("LixteenEDA-" + safeVer + ".tar.gz");
++#endif
++}
++
++DownloadVerifyResult DownloadAndVerifyInstaller(
++    const UpdateManifest&                               aManifest,
++    const std::filesystem::path&                        aCacheDir,
++    const std::function<void(const DownloadProgress&)>& aOnProgress,
++    const std::atomic<bool>*                            aCancelFlag)
++{
++    (void)aManifest;
++    (void)aCacheDir;
++    (void)aOnProgress;
++    (void)aCancelFlag;
++    DownloadVerifyResult out;
++    out.error_message = "Installer download is handled by Sparkle on macOS and package scripts on Linux";
++    return out;
++}
++
++std::string BuildUpdateBootstrapPowerShellScript(const UpdateInstallPlan& aPlan)
++{
++    (void)aPlan;
++    return {};
++}
++
++bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
++                                    const std::filesystem::path& aScriptDir,
++                                    std::string*                 aOutError)
++{
++    (void)aPlan;
++    (void)aScriptDir;
++    if (aOutError)
++    {
++        *aOutError = "Windows PowerShell updater is not applicable on POSIX";
++    }
++    return false;
++}
++#endif
+ 
+ } // namespace lixteen::update
