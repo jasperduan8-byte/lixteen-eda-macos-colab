@@ -2468,6 +2468,34 @@ index eb04ccf5..5f3b9432 100644
  #include <wx/sizer.h>
  #include <wx/stattext.h>
  #include <wx/textctrl.h>
+diff --git a/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
+index 64e266e6..ae5251ca 100644
+--- a/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
+@@ -1638,7 +1638,23 @@ private:
+                                                    MacIconId::Refresh, MacButtonVariant::Capsule);
+             btnAutoPy->SetMinHeightDip(27);
+             btnAutoPy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
++#ifdef KICAD_IPC_API
+                 const wxString found = PYTHON_MANAGER::FindPythonInterpreter();
++#else
++                wxString found;
++                for (const char* cand : {
++                         "/usr/bin/python3",
++                         "/opt/homebrew/bin/python3",
++                         "/usr/local/bin/python3",
++                     })
++                {
++                    if (wxFileName::IsFileExecutable(wxString::FromUTF8(cand)))
++                    {
++                        found = wxString::FromUTF8(cand);
++                        break;
++                    }
++                }
++#endif
+                 if (!found.IsEmpty())
+                 {
+                     m_pythonPathInput->SetValue(found);
 diff --git a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
 index 039ffee7..a8057985 100644
 --- a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
@@ -3078,7 +3106,7 @@ index 7f200dcd..779ad1bf 100644
      }
  };
 diff --git a/src/lixteen/update/auto_updater.cpp b/src/lixteen/update/auto_updater.cpp
-index 9011506b..f916c76a 100644
+index 9011506b..1f3432e4 100644
 --- a/src/lixteen/update/auto_updater.cpp
 +++ b/src/lixteen/update/auto_updater.cpp
 @@ -14,12 +14,15 @@
@@ -3171,7 +3199,7 @@ index 9011506b..f916c76a 100644
  std::string ComputeFileSha256Hex(const std::filesystem::path& aFilePath,
                                   std::string*                 aOutError)
  {
-@@ -2572,5 +2599,74 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
+@@ -2572,5 +2599,76 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
      ::CloseHandle(pi.hProcess);
      return true;
  }
@@ -3189,9 +3217,11 @@ index 9011506b..f916c76a 100644
 +
 +UpdateCheckResult CheckForUpdates(std::string_view aCurrentVersion,
 +                                  std::string_view aManifestUrlOverride,
-+                                  int              aTimeoutMs)
++                                  int              aTimeoutMs,
++                                  int              aCurrentHotfixRev)
 +{
 +    (void)aTimeoutMs;
++    (void)aCurrentHotfixRev;
 +    UpdateCheckResult res;
 +    res.current_version       = TrimAscii(aCurrentVersion);
 +    res.resolved_manifest_url = ResolveUpdateManifestUrl(aManifestUrlOverride);

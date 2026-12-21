@@ -272,25 +272,48 @@ jobs:
                               return direct.resolve()
               return None
 
+          # Build index of all Homebrew dylibs for fast @rpath/@loader_path resolution
+          hb_index = {}
+          for root_dir in [Path("/opt/homebrew/lib"), Path("/opt/homebrew/opt")]:
+              if root_dir.exists():
+                  for p in root_dir.glob("*.dylib"):
+                      hb_index.setdefault(p.name, p.resolve())
+                  if root_dir.name == "opt":
+                      for p in root_dir.glob("*/lib/*.dylib"):
+                          hb_index.setdefault(p.name, p.resolve())
+
           # Iterative transitive closure: copy any missing Homebrew dylibs into Contents/Frameworks/
           copied_count = 0
-          for _round in range(12):
+          for _round in range(15):
               added_this_round = 0
               machos = find_all_macho()
               for m in machos:
                   for dep in get_deps(m):
+                      if "Python.framework" in dep or dep.startswith("/System/") or dep.startswith("/usr/lib/"):
+                          continue
+                      base = Path(dep).name
+                      if not base.endswith(".dylib"):
+                          continue
+                      dst = fw_dir / base
+                      if dst.exists():
+                          continue
+                      src = None
                       if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/"):
-                          if "Python.framework" in dep:
-                              continue
-                          base = Path(dep).name
-                          dst = fw_dir / base
-                          if not dst.exists():
-                              src = Path(dep).resolve()
-                              if src.exists():
-                                  shutil.copy2(src, dst)
-                                  os.chmod(dst, 0o755)
-                                  added_this_round += 1
-                                  copied_count += 1
+                          cand = Path(dep)
+                          if cand.exists():
+                              src = cand.resolve()
+                      elif dep.startswith("@loader_path/"):
+                          rel_cand = m.parent / dep[len("@loader_path/"):]
+                          if not rel_cand.exists() and base in hb_index:
+                              src = hb_index[base]
+                      elif dep.startswith("@rpath/"):
+                          if base in hb_index:
+                              src = hb_index[base]
+                      if src is not None and src.exists():
+                          shutil.copy2(src, dst)
+                          os.chmod(dst, 0o755)
+                          added_this_round += 1
+                          copied_count += 1
               print(f"Closure round {_round + 1}: copied {added_this_round} new dylibs")
               if added_this_round == 0:
                   break
