@@ -121,7 +121,7 @@ jobs:
                 -DKICAD_UPDATE_CHECK=OFF \
                 -DKICAD_IPC_API=OFF \
                 -DKICAD_BUILD_I18N=ON \
-                -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=ON \
+                -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=OFF \
                 -DKICAD_OSX_CODESIGN=OFF
 
       - name: Build & Install KiCad 10.0.6 + Lixteen Workbench
@@ -130,6 +130,8 @@ jobs:
           NCPU="$(sysctl -n hw.ncpu)"
           cmake --build "$PWD/build-gui" --parallel "${NCPU}" -- -k 0
           ccache -s
+          # Defer signing to Step 10 (after branding, broken-symlink cleanup, and full dylib relocation)
+          sed -i '' '/signing\/cmake_install.cmake/d' "$PWD/build-gui/cmake_install.cmake"
           cmake --install "$PWD/build-gui" --prefix "$PWD/install-gui"
           ls -la "$PWD/install-gui"
 
@@ -150,6 +152,15 @@ jobs:
             mv "${INSTALL_DIR}/KiCad.app" "${APP_DIR}"
           fi
           test -d "${APP_DIR}"
+
+          # 0. Clean up any broken symlinks (e.g. Homebrew libngspice/gcc stubs) & duplicate Python copies
+          echo "=== Removing broken symlinks inside Lixteen-EDA.app ==="
+          find "${APP_DIR}" -type l ! -exec test -e {} \; -print -delete || true
+          rm -rf "${APP_DIR}/Contents/MacOS/Python" "${APP_DIR}/Contents/Applications/"*.app/Contents/MacOS/Python || true
+          if [ -d "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11" ]; then
+            rm -rf "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/Current"
+            ln -s "3.11" "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/Current"
+          fi
 
           # 1. Copy Lixteen CLI/MCP tools, Colab bridge, and bundled fonts into Lixteen-EDA.app
           for tool in lixteen-mcp-server lixteen-compute-cli; do
@@ -204,7 +215,7 @@ jobs:
           fw_dir.mkdir(parents=True, exist_ok=True)
 
           def is_macho(p: Path) -> bool:
-              if p.is_symlink() or not p.is_file():
+              if p.is_symlink() or not p.is_file() or p.suffix in (".o", ".a"):
                   return False
               try:
                   with open(p, "rb") as f:
@@ -349,46 +360,39 @@ jobs:
               if m.suffix in (".dylib", ".so", ".kiface"):
                   subprocess.run(["install_name_tool", "-id", f"@rpath/{m.name}", str(m)], check=False)
 
-              # Rewrite all /opt/homebrew or /usr/local deps
+              # Rewrite all /opt/homebrew, /usr/local, or /Users/ build-dir deps
               changes = []
               for dep in deps:
-                  if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/"):
+                  if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("/Users/"):
                       if "Python.framework" in dep:
                           idx = dep.find("Python.framework")
                           new_dep = "@rpath/" + dep[idx:]
                       else:
                           base = Path(dep).name
-                          if (fw_dir / base).exists():
-                              new_dep = f"@rpath/{base}"
-                          else:
-                              # Also check inside Python.framework
-                              new_dep = f"@rpath/{base}"
+                          new_dep = f"@rpath/{base}"
                       if dep != new_dep:
                           changes.extend(["-change", dep, new_dep])
-                  elif dep.startswith(str(app_dir)):
-                      base = Path(dep).name
-                      changes.extend(["-change", dep, f"@rpath/{base}"])
 
               if changes:
                   subprocess.run(["install_name_tool", *changes, str(m)], check=True)
 
-          # Final strict audit: ZERO /opt/homebrew references allowed!
+          # Final strict audit: ZERO /opt/homebrew, /usr/local, or /Users/ references allowed!
           bad = []
           for m in all_machos:
               for dep in get_deps(m):
-                  if "/opt/homebrew/" in dep or "/usr/local/" in dep:
+                  if "/opt/homebrew/" in dep or "/usr/local/" in dep or "/Users/" in dep:
                       bad.append((str(m.relative_to(app_dir)), dep))
               for rp in get_rpaths(m):
-                  if "/opt/homebrew" in rp or "/usr/local" in rp:
+                  if "/opt/homebrew" in rp or "/usr/local" in rp or "/Users/" in rp:
                       bad.append((str(m.relative_to(app_dir)), f"RPATH:{rp}"))
 
           if bad:
-              print("[FAIL] Found remaining Homebrew/local paths:")
+              print("[FAIL] Found remaining Homebrew/local/build paths:")
               for f, d in bad[:40]:
                   print(f"  {f} -> {d}")
               sys.exit(1)
 
-          print("[OK] Verified ZERO /opt/homebrew or /usr/local paths across all Mach-O files!")
+          print("[OK] Verified ZERO /opt/homebrew, /usr/local, or /Users/ paths across all Mach-O files!")
           PY
 
           # 5. Inside-out ad-hoc codesign for Apple Silicon AMFI compliance
