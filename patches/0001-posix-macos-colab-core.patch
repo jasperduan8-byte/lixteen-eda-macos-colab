@@ -646,6 +646,34 @@ index 501229f..c24c309 100644
  #else
      if (cancel_flag && cancel_flag->load())
      {
+diff --git a/src/lixteen/ai/ai_cli_runner.cpp b/src/lixteen/ai/ai_cli_runner.cpp
+index d3627d5..b5e64c4 100644
+--- a/src/lixteen/ai/ai_cli_runner.cpp
++++ b/src/lixteen/ai/ai_cli_runner.cpp
+@@ -127,7 +127,8 @@ AgyCliCapabilities ProbeAntigravityCliCapabilities(std::string_view cli_path_utf
+     if (std::filesystem::exists(cliP, ec))
+     {
+         const auto mtime = std::filesystem::last_write_time(cliP, ec);
+-        cacheKey += "|" + std::to_string(mtime.time_since_epoch().count());
++        cacheKey += "|" + std::to_string(static_cast<long long>(
++                              std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count()));
+     }
+ 
+     static std::mutex s_capMutex;
+diff --git a/src/lixteen/ai/ai_codex_cli_runner.cpp b/src/lixteen/ai/ai_codex_cli_runner.cpp
+index e4e586a..69a3e1e 100644
+--- a/src/lixteen/ai/ai_codex_cli_runner.cpp
++++ b/src/lixteen/ai/ai_codex_cli_runner.cpp
+@@ -147,7 +147,8 @@ CodexCliCapabilities ProbeCodexCliCapabilities(std::string_view cli_path_utf8)
+     if (std::filesystem::exists(cliP, ec))
+     {
+         const auto mtime = std::filesystem::last_write_time(cliP, ec);
+-        cacheKey += "|" + std::to_string(mtime.time_since_epoch().count());
++        cacheKey += "|" + std::to_string(static_cast<long long>(
++                              std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count()));
+     }
+ 
+     static std::mutex s_codexCapMutex;
 diff --git a/src/lixteen/ai/ai_credential_store.cpp b/src/lixteen/ai/ai_credential_store.cpp
 index 880840c..7acf79d 100644
 --- a/src/lixteen/ai/ai_credential_store.cpp
@@ -1962,6 +1990,34 @@ index 682181a..26b2411 100644
  #include <fstream>
  #include <map>
  #include <set>
+diff --git a/src/lixteen/library/parts_database_io_3d.cpp b/src/lixteen/library/parts_database_io_3d.cpp
+index 0533f83..3f21b9b 100644
+--- a/src/lixteen/library/parts_database_io_3d.cpp
++++ b/src/lixteen/library/parts_database_io_3d.cpp
+@@ -1433,7 +1433,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
+         if (std::filesystem::is_regular_file(dbFile, dbEc))
+         {
+             const auto sz = std::filesystem::file_size(dbFile, dbEc);
+-            const auto mt = std::filesystem::last_write_time(dbFile, dbEc).time_since_epoch().count();
++            const auto mt = static_cast<long long>(
++                std::chrono::duration_cast<std::chrono::nanoseconds>(
++                    std::filesystem::last_write_time(dbFile, dbEc).time_since_epoch())
++                    .count());
+             ss << "|db=" << sz << ":" << mt;
+         }
+         else
+@@ -1443,7 +1446,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
+         if (std::filesystem::is_regular_file(walFile, dbEc))
+         {
+             const auto wsz = std::filesystem::file_size(walFile, dbEc);
+-            const auto wmt = std::filesystem::last_write_time(walFile, dbEc).time_since_epoch().count();
++            const auto wmt = static_cast<long long>(
++                std::chrono::duration_cast<std::chrono::nanoseconds>(
++                    std::filesystem::last_write_time(walFile, dbEc).time_since_epoch())
++                    .count());
+             ss << "|wal=" << wsz << ":" << wmt;
+         }
+         return ss.str();
 diff --git a/src/lixteen/mcp_server_main.cpp b/src/lixteen/mcp_server_main.cpp
 index 55e5f84..3083656 100644
 --- a/src/lixteen/mcp_server_main.cpp
