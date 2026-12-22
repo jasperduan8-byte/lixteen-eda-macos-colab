@@ -16,8 +16,9 @@ on:
         options:
           - macos-15
           - macos-latest
+          - xcode-27
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "*/20 * * * *"
 
 concurrency:
   group: build-macos-gui-arm64
@@ -33,37 +34,61 @@ jobs:
     outputs:
       should_build: ${{ steps.gate.outputs.should_build }}
       patch_sha: ${{ steps.gate.outputs.patch_sha }}
+      runner: ${{ steps.gate.outputs.runner }}
     steps:
       - name: Checkout macOS + Colab Kit
         uses: actions/checkout@v4
 
-      - name: Check whether latest patch DMG still needs to be built
+      - name: Check whether latest patch DMG still needs to be built & pick arm64 pool
         id: gate
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release_tag || 'v1.0.22-macos-gui-arm64' }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           PATCH_SHA=$(sha256sum patches/0001-posix-macos-colab-core.patch | awk '{print $1}')
           echo "patch_sha=${PATCH_SHA}" >> "${GITHUB_OUTPUT}"
+
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "Manual dispatch -> should_build=true"
+            RUNNER="${{ inputs.runner || 'macos-15' }}"
+            echo "runner=${RUNNER}" >> "${GITHUB_OUTPUT}"
+            echo "Manual dispatch -> runner=${RUNNER}, should_build=true"
             echo "should_build=true" >> "${GITHUB_OUTPUT}"
             exit 0
           fi
+
+          # Rotate across all 3 GitHub-hosted Apple Silicon arm64 pools every 20 minutes
+          POOLS=("macos-15" "macos-latest" "xcode-27")
+          SLOT=$(( ($(date +%s) / 1200) % 3 ))
+          RUNNER="${POOLS[${SLOT}]}"
+          echo "runner=${RUNNER}" >> "${GITHUB_OUTPUT}"
+
           BODY=$(gh release view "${RELEASE_TAG}" --json body --jq .body 2>/dev/null || true)
           if echo "${BODY}" | grep -Fq "Patch SHA-256: ${PATCH_SHA}"; then
             echo "Release ${RELEASE_TAG} already includes patch ${PATCH_SHA}; skipping scheduled retry."
             echo "should_build=false" >> "${GITHUB_OUTPUT}"
-          else
-            echo "Release ${RELEASE_TAG} does not yet include patch ${PATCH_SHA}; triggering macOS rebuild."
-            echo "should_build=true" >> "${GITHUB_OUTPUT}"
+            exit 0
           fi
+
+          # Skip if another build-macos-gui.yml run is already running or queued
+          OTHER_ACTIVE=$(gh run list --workflow build-macos-gui.yml --limit 10 \
+            --json databaseId,status \
+            --jq "[.[] | select((.status == \"in_progress\" or .status == \"queued\") and (.databaseId | tostring) != \"${CURRENT_RUN_ID}\")] | length" \
+            2>/dev/null || echo "0")
+          if [ "${OTHER_ACTIVE}" -gt 0 ]; then
+            echo "Another build-macos-gui.yml run is already active (${OTHER_ACTIVE}); skipping this tick."
+            echo "should_build=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          echo "Release ${RELEASE_TAG} does not yet include patch ${PATCH_SHA}; retrying on ${RUNNER}."
+          echo "should_build=true" >> "${GITHUB_OUTPUT}"
 
   build-macos-gui-arm64:
     needs: check-needed
     if: needs.check-needed.outputs.should_build == 'true'
-    runs-on: ${{ inputs.runner || 'macos-15' }}
+    runs-on: ${{ needs.check-needed.outputs.runner }}
     timeout-minutes: 180
     steps:
       - name: Checkout macOS + Colab Kit
