@@ -58,9 +58,9 @@ jobs:
             exit 0
           fi
 
-          # Rotate across all 3 GitHub-hosted Apple Silicon arm64 pools every 20 minutes
+          # Rotate across all 3 GitHub-hosted Apple Silicon arm64 pools (hourly modulo since GitHub throttles frequent crons)
           POOLS=("macos-15" "macos-latest" "xcode-27")
-          SLOT=$(( ($(date +%s) / 1200) % 3 ))
+          SLOT=$(( ($(date +%s) / 3600) % 3 ))
           RUNNER="${POOLS[${SLOT}]}"
           echo "runner=${RUNNER}" >> "${GITHUB_OUTPUT}"
 
