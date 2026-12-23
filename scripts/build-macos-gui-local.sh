@@ -295,25 +295,51 @@ if bad:
 print("[OK] Verified ZERO external Homebrew/user paths across all Mach-O files.")
 PY
 
-find "${APP_DIR}/Contents/Frameworks" "${APP_DIR}/Contents/PlugIns" -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.kiface" -o -name "*.cm" \) -exec codesign --force --sign - {} \;
+# Copy to a fresh bundle path via ditto so APFS inodes have clean vnode CS caches before signing
+APP_FRESH="${INSTALL_DIR}/Lixteen-EDA-signed.app"
+rm -rf "${APP_FRESH}"
+ditto "${APP_DIR}" "${APP_FRESH}"
+rm -rf "${APP_DIR}"
+mv "${APP_FRESH}" "${APP_DIR}"
+
+python3 - "${APP_DIR}" <<'PY'
+import os, subprocess, sys
+from pathlib import Path
+
+app_dir = Path(sys.argv[1]).resolve()
+
+def is_macho(p: Path) -> bool:
+    if p.is_symlink() or not p.is_file() or p.suffix in (".o", ".a"):
+        return False
+    try:
+        with open(p, "rb") as f:
+            magic = f.read(4)
+        return magic in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+    except Exception:
+        return False
+
+machos = []
+for root, _, files in os.walk(app_dir):
+    for fn in files:
+        p = Path(root) / fn
+        if is_macho(p):
+            machos.append(p)
+
+# Sign deepest Mach-O files first (inside-out)
+machos.sort(key=lambda p: len(p.parts), reverse=True)
+print(f"[INFO] Ad-hoc signing all {len(machos)} Mach-O files inside {app_dir.name}...")
+for m in machos:
+    subprocess.run(["codesign", "--force", "--sign", "-", str(m)], check=True)
+PY
+
 if [ -d "${APP_DIR}/Contents/Frameworks/Python.framework" ]; then
-  [ -f "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11/Python" ] && \
-    codesign --force --sign - "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11/Python"
-  codesign --force --deep --sign - "${APP_DIR}/Contents/Frameworks/Python.framework" || true
+  codesign --force --sign - "${APP_DIR}/Contents/Frameworks/Python.framework" || true
 fi
 for subapp in "${APP_DIR}/Contents/Applications/"*.app; do
-  if [ -d "${subapp}" ]; then
-    for subbin in "${subapp}/Contents/MacOS/"*; do
-      [ -f "${subbin}" ] && [ ! -L "${subbin}" ] && codesign --force --sign - "${subbin}"
-    done
-    codesign --force --sign - "${subapp}"
-  fi
-done
-for bin in "${APP_DIR}/Contents/MacOS/"*; do
-  [ -f "${bin}" ] && [ ! -L "${bin}" ] && codesign --force --sign - "${bin}"
+  [ -d "${subapp}" ] && codesign --force --sign - "${subapp}"
 done
 codesign --force --sign - "${APP_DIR}"
-codesign --verify --verbose=2 "${APP_DIR}"
+codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
 echo "=== [6/7] Smoke Testing Lixteen-EDA.app ==="
 "${APP_DIR}/Contents/MacOS/kicad-cli" --version
@@ -321,7 +347,7 @@ LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "${APP_DIR}/Contents/MacOS/
 
 echo "=== [7/7] Packaging DMG & Installing to /Applications/Lixteen-EDA.app ==="
 DMG_STAGE="${REPO_ROOT}/dmg-stage"
-DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.22-macOS-arm64.dmg"
+DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.23-macOS-arm64.dmg"
 rm -rf "${DMG_STAGE}" "${DMG_OUT}"
 mkdir -p "${DMG_STAGE}"
 ditto "${APP_DIR}" "${DMG_STAGE}/Lixteen-EDA.app"
