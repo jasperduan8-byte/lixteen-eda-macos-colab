@@ -3213,10 +3213,10 @@ index 00000000..f39cf880
 +}  // namespace lixteen::wb
 diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.mm b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
 new file mode 100644
-index 00000000..823ac58a
+index 00000000..5a931e3b
 --- /dev/null
 +++ b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
-@@ -0,0 +1,193 @@
+@@ -0,0 +1,208 @@
 +#include "kicad_wb/lixteen_macos_embed.h"
 +
 +#ifdef __WXOSX__
@@ -3359,7 +3359,8 @@ index 00000000..823ac58a
 +         std::fabs(prevFrame.size.width - screenRect.size.width) > 0.5 ||
 +         std::fabs(prevFrame.size.height - screenRect.size.height) > 0.5);
 +
-+    const bool wasShown = aChildFrame->IsShown();
++    const bool wasShown           = aChildFrame->IsShown();
++    const bool wasVisibleOnScreen = ([childWin isVisible] == YES);
 +
 +    // Keep child window at the same window level as the workbench so modal dialogs & popups
 +    // always remain above the embedded editor canvas.
@@ -3369,7 +3370,7 @@ index 00000000..823ac58a
 +    }
 +
 +    // Apply target screen geometry BEFORE revealing to avoid any visible flash at old bounds.
-+    if (frameChanged || !wasShown)
++    if (frameChanged || !wasShown || !wasVisibleOnScreen)
 +    {
 +        [childWin setFrame:screenRect display:NO];
 +    }
@@ -3379,32 +3380,46 @@ index 00000000..823ac58a
 +        aChildFrame->Show(true);
 +    }
 +
++    // EDA_BASE_FRAME::Show(true) intentionally skips wxFrame::Show(true) when embedded in the
++    // workbench, so childWin stays ordered-out until we explicitly order it on screen here.
 +    NSWindow* curParent = [childWin parentWindow];
 +    if (curParent && curParent != parentWin)
 +    {
 +        [curParent removeChildWindow:childWin];
 +        curParent = nil;
 +    }
++    if (![childWin isVisible])
++    {
++        [childWin orderWindow:NSWindowAbove relativeTo:[parentWin windowNumber]];
++    }
 +    if (curParent != parentWin)
 +    {
 +        [parentWin addChildWindow:childWin ordered:NSWindowAbove];
 +    }
++    else
++    {
++        [childWin orderWindow:NSWindowAbove relativeTo:[parentWin windowNumber]];
++    }
 +
 +    const NSRect postFrame = [childWin frame];
-+    if (std::fabs(postFrame.origin.x - screenRect.origin.x) > 0.5 ||
-+        std::fabs(postFrame.origin.y - screenRect.origin.y) > 0.5 ||
-+        std::fabs(postFrame.size.width - screenRect.size.width) > 0.5 ||
-+        std::fabs(postFrame.size.height - screenRect.size.height) > 0.5)
++    const bool   postDiff  = (std::fabs(postFrame.origin.x - screenRect.origin.x) > 0.5 ||
++                              std::fabs(postFrame.origin.y - screenRect.origin.y) > 0.5 ||
++                              std::fabs(postFrame.size.width - screenRect.size.width) > 0.5 ||
++                              std::fabs(postFrame.size.height - screenRect.size.height) > 0.5);
++    if (postDiff || frameChanged || !wasShown || !wasVisibleOnScreen)
 +    {
 +        [childWin setFrame:screenRect display:YES];
++        if (NSView* contentView = [childWin contentView])
++        {
++            [contentView setFrameSize:screenRect.size];
++            [contentView setNeedsDisplay:YES];
++        }
++        [childWin displayIfNeeded];
++        aChildFrame->SendSizeEvent();
 +        return true;
 +    }
 +
-+    if (frameChanged || !wasShown)
-+    {
-+        [childWin displayIfNeeded];
-+    }
-+    return frameChanged || !wasShown;
++    return false;
 +}
 +
 +}  // namespace lixteen::wb
@@ -3828,7 +3843,7 @@ index f7d446a6..bf8b9750 100644
      {
          codexHome = home / ".codex";
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index 3a8830b8..dab2d0a1 100644
+index 3a8830b8..dd201674 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 @@ -4,6 +4,7 @@
@@ -3918,7 +3933,7 @@ index 3a8830b8..dab2d0a1 100644
      const bool   rectChanged = (m_player->GetRect() != newBounds);
      if (rectChanged)
      {
-@@ -416,6 +445,7 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+@@ -416,15 +445,27 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
              m_playerAuiSyncedWhileShown = false;
          }
      }
@@ -3926,7 +3941,30 @@ index 3a8830b8..dab2d0a1 100644
      if (m_player->IsShown() && (aForce || rectChanged || !m_playerAuiSyncedWhileShown))
      {
          m_player->GetAuiManager().Update();
-@@ -440,6 +470,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
+         if (EDA_DRAW_FRAME* df = dynamic_cast<EDA_DRAW_FRAME*>(m_player))
+         {
+-            if (EDA_DRAW_PANEL_GAL* canvas = df->GetCanvas();
+-                canvas && canvas->GetGAL() && canvas->GetGAL()->IsInitialized())
++            if (EDA_DRAW_PANEL_GAL* canvas = df->GetCanvas())
+             {
+-                canvas->ResizeGal();
++                if (canvas->GetGAL() && canvas->GetGAL()->IsInitialized())
++                {
++                    canvas->ResizeGal(aForce);
++#ifdef __WXOSX__
++                    canvas->ForceRefresh();
++#endif
++                }
++#ifdef __WXOSX__
++                else
++                {
++                    canvas->StartDrawing();
++                }
++#endif
+             }
+         }
+         m_playerAuiSyncedWhileShown = true;
+@@ -440,6 +481,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
      aEvent.Skip();
  }
  
@@ -3944,7 +3982,7 @@ index 3a8830b8..dab2d0a1 100644
  void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
  {
      if (m_splitBorrowed)
-@@ -457,11 +498,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+@@ -457,11 +509,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
                  return;
              }
  
@@ -3960,7 +3998,7 @@ index 3a8830b8..dab2d0a1 100644
  
              if (EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>(m_player))
              {
-@@ -487,10 +532,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+@@ -487,10 +543,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
          }
          else
          {
@@ -3975,7 +4013,7 @@ index 3a8830b8..dab2d0a1 100644
          }
      }
  
-@@ -687,6 +736,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
+@@ -687,6 +747,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
      m_appClosing                  = true;
      m_suppressAutoActivateOnClose = true;
  
@@ -3995,7 +4033,7 @@ index 3a8830b8..dab2d0a1 100644
      LixteenRegisterBottomLoadStatusSink({});
      if (m_loadStatusClearTimer)
      {
-@@ -1535,28 +1597,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -1535,28 +1608,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
          m_managerFrame->Bind(wxEVT_ICONIZE, [this, aliveWeak](wxIconizeEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
@@ -4109,7 +4147,7 @@ index 3a8830b8..dab2d0a1 100644
          m_managerFrame->Bind(wxEVT_ACTIVATE, [this, aliveWeak](wxActivateEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
-@@ -1630,7 +1763,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1630,7 +1774,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
      aPlayer->Show(false);
      aPlayer->SetSizeHints(120, 120, -1, -1);
  
@@ -4118,7 +4156,7 @@ index 3a8830b8..dab2d0a1 100644
      if (wxMenuBar* oldMenu = aPlayer->GetMenuBar())
      {
          aPlayer->SetMenuBar(nullptr);
-@@ -1659,6 +1792,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1659,6 +1803,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
          ::SetWindowPos(hwnd, nullptr, 0, 0, initW, initH,
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
      }
@@ -4129,7 +4167,7 @@ index 3a8830b8..dab2d0a1 100644
  #else
      aPlayer->Reparent(tab);
      aPlayer->SetSize(0, 0, initW, initH);
-@@ -1748,6 +1885,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1748,6 +1896,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -4153,7 +4191,19 @@ index 3a8830b8..dab2d0a1 100644
      if (!m_notebook)
      {
          return;
-@@ -1927,6 +2081,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
+@@ -1776,7 +1941,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
+                 m_notebook->SetPageText(static_cast<size_t>(idx), newLabel);
+             }
+             syncPlayerChromeIfNeeded(aPlayer);
++#ifdef __WXOSX__
++            lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(aPlayer);
++#else
+             aPlayer->Show(false);
++#endif
+         }
+         tab->Show(false);
+         // StripNotebookBordersAndSyncTheme + SyncPlayerBounds keep the newly embedded tab ready;
+@@ -1927,6 +2096,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
              ::ShowWindow(hwnd, SW_HIDE);
          }
      }
@@ -4162,7 +4212,7 @@ index 3a8830b8..dab2d0a1 100644
  #endif
  
      if (tab)
-@@ -2066,9 +2222,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
+@@ -2066,9 +2237,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
          {
              if (KIWAY_PLAYER* inactivePlayer = inactiveTab->GetPlayer())
              {
@@ -4181,7 +4231,7 @@ index 3a8830b8..dab2d0a1 100644
                  }
              }
          }
-@@ -2232,9 +2395,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2232,9 +2410,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      if (KIWAY_PLAYER* inactivePl = inactiveTab->GetPlayer())
                      {
@@ -4200,7 +4250,7 @@ index 3a8830b8..dab2d0a1 100644
                          }
                      }
                  }
-@@ -2342,6 +2512,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2342,6 +2527,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      m_managerFrame->GetProjectTreePane()->HighlightActiveFile(
                          aPlayer->GetActiveViewFileName());
                  }
@@ -4214,7 +4264,7 @@ index 3a8830b8..dab2d0a1 100644
                  if (!aPlayer->IsShown())
                  {
                      aPlayer->Show(true);
-@@ -2351,6 +2528,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2351,6 +2543,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      editorTab->Show(true);
                  }
                  editorTab->SyncPlayerBounds(false);
@@ -4222,7 +4272,17 @@ index 3a8830b8..dab2d0a1 100644
                  syncPlayerChromeIfNeeded(aPlayer);
                  flushPlayerThemeIfNeeded(aPlayer);
                  focusCanvas = aPlayer->GetToolCanvas();
-@@ -2590,7 +2768,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
+@@ -2433,6 +2626,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+                 {
+                     ::InvalidateRect(galHwnd, nullptr, FALSE);
+                 }
++#elif defined(__WXOSX__)
++                galCanvas->ResizeGal(true);
++                galCanvas->ForceRefresh();
+ #else
+                 galCanvas->Refresh();
+ #endif
+@@ -2590,7 +2786,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
          m_floatingLoadPill = pill;
      }
  
