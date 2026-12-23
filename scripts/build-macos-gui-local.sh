@@ -24,13 +24,18 @@ brew install \
   glm opencascade icu4c libgit2 nng protobuf zstd \
   libngspice python@3.11 unixodbc glew wxwidgets
 
-echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public + macOS Retina/S-expr Patch ==="
+UPSTREAM_COMMIT="333e9a026e19f1c5a42a539f5901fc9950fe67e3"
+echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (v1.0.23 @ ${UPSTREAM_COMMIT:0:10}) + macOS Retina/S-expr Patch ==="
 if [ ! -d "${REPO_ROOT}/Lixteen_Eda_Public/.git" ]; then
-  git clone --depth 1 https://github.com/lsl116-lsl/Lixteen_Eda_Public.git "${REPO_ROOT}/Lixteen_Eda_Public"
-else
-  git -C "${REPO_ROOT}/Lixteen_Eda_Public" reset --hard HEAD
-  git -C "${REPO_ROOT}/Lixteen_Eda_Public" clean -fd
+  git init "${REPO_ROOT}/Lixteen_Eda_Public"
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" remote add origin https://github.com/lsl116-lsl/Lixteen_Eda_Public.git
 fi
+if [ "$(git -C "${REPO_ROOT}/Lixteen_Eda_Public" rev-parse HEAD 2>/dev/null || true)" != "${UPSTREAM_COMMIT}" ]; then
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" fetch --depth 1 origin "${UPSTREAM_COMMIT}"
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" checkout -f FETCH_HEAD
+fi
+git -C "${REPO_ROOT}/Lixteen_Eda_Public" reset --hard "${UPSTREAM_COMMIT}"
+git -C "${REPO_ROOT}/Lixteen_Eda_Public" clean -fd
 git -C "${REPO_ROOT}/Lixteen_Eda_Public" apply "${REPO_ROOT}/patches/0001-posix-macos-colab-core.patch"
 git -C "${REPO_ROOT}/Lixteen_Eda_Public" status --short
 

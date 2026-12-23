@@ -230,10 +230,10 @@ index 3337eaaf..8a3e4337 100644
      }
      else    // is specctraMode, tests in this block should not occur in KiCad mode.
 diff --git a/engine/kicad/common/lixteen_theme_bridge.cpp b/engine/kicad/common/lixteen_theme_bridge.cpp
-index 38333682..67135f28 100644
+index bf33420b..d6d3395b 100644
 --- a/engine/kicad/common/lixteen_theme_bridge.cpp
 +++ b/engine/kicad/common/lixteen_theme_bridge.cpp
-@@ -814,8 +814,10 @@ public:
+@@ -915,8 +915,10 @@ public:
  
      void ResetPendingQueue()
      {
@@ -245,7 +245,7 @@ index 38333682..67135f28 100644
  
  private:
 diff --git a/engine/kicad/common/lixteen_ui_fonts.cpp b/engine/kicad/common/lixteen_ui_fonts.cpp
-index 5583bd9c..6b011d91 100644
+index 02f6ae5f..68725c9f 100644
 --- a/engine/kicad/common/lixteen_ui_fonts.cpp
 +++ b/engine/kicad/common/lixteen_ui_fonts.cpp
 @@ -6,10 +6,12 @@
@@ -261,7 +261,7 @@ index 5583bd9c..6b011d91 100644
  #include <wx/spinctrl.h>
  #include <wx/stattext.h>
  #include <wx/statusbr.h>
-@@ -172,6 +174,8 @@ wxString LixteenGetUiFontFaceName()
+@@ -174,6 +176,8 @@ wxString LixteenGetUiFontFaceName()
      }
  #ifdef __WXMSW__
      return wxS( "Microsoft YaHei UI" );
@@ -270,7 +270,7 @@ index 5583bd9c..6b011d91 100644
  #else
      return wxEmptyString;
  #endif
-@@ -191,6 +195,26 @@ wxString LixteenGetUiMediumFontFaceName()
+@@ -193,6 +197,26 @@ wxString LixteenGetUiMediumFontFaceName()
  
  namespace
  {
@@ -297,7 +297,7 @@ index 5583bd9c..6b011d91 100644
  std::pair<int, int> QueryPhysicalMonitorResolution( wxWindow* aRefWindow )
  {
  #ifdef __WXMSW__
-@@ -225,6 +249,18 @@ std::pair<int, int> QueryPhysicalMonitorResolution( wxWindow* aRefWindow )
+@@ -227,6 +251,18 @@ std::pair<int, int> QueryPhysicalMonitorResolution( wxWindow* aRefWindow )
      }
      return { std::max( 1, ::GetSystemMetrics( SM_CXSCREEN ) ),
               std::max( 1, ::GetSystemMetrics( SM_CYSCREEN ) ) };
@@ -316,16 +316,16 @@ index 5583bd9c..6b011d91 100644
  #else
      (void)aRefWindow;
      return { 1920, 1080 };
-@@ -444,7 +480,7 @@ wxFontWeight LixteenGetFontRoleDefaultWeight( LIXTEEN_FONT_ROLE aRole )
- wxFont LixteenMakeUiFont( wxFontWeight aWeight, double aDeltaPt )
+@@ -471,7 +507,7 @@ void RegisterWindowFontOverride( wxWindow* aWin, double aDeltaPt, wxFontWeight a
+ wxFont MakeCachedUiFont( double aTargetPt, wxFontWeight aWeight, wxFontStyle aStyle )
  {
      LixteenEnsurePrivateUiFontsLoaded();
--    const double targetPt = std::max( 8.5, LixteenGetUiBaseFontPt() + aDeltaPt );
-+    const double targetPt = ToNativePointSize( std::max( 8.5, LixteenGetUiBaseFontPt() + aDeltaPt ) );
+-    const double clampedPt = std::max( 8.0, aTargetPt );
++    const double clampedPt = ToNativePointSize( std::max( 8.0, aTargetPt ) );
+     const int    ptTenths  = std::clamp( static_cast<int>( std::lround( clampedPt * 10.0 ) ), 80, 400 );
      const bool   useNativeMedium =
          g_roundedMediumLoaded.load( std::memory_order_acquire ) &&
-         ( aWeight == wxFONTWEIGHT_MEDIUM || aWeight == wxFONTWEIGHT_SEMIBOLD );
-@@ -462,6 +498,14 @@ wxFont LixteenMakeUiFont( wxFontWeight aWeight, double aDeltaPt )
+@@ -585,6 +621,14 @@ wxFont LixteenMakeUiFontForBasePt( double aBasePt, wxFontWeight aWeight, double
  
  wxFont LixteenScaleFontForMemoryDC( const wxWindow* aWin, const wxDC& aMemDc, const wxFont& aFont )
  {
@@ -340,7 +340,7 @@ index 5583bd9c..6b011d91 100644
      if( !aWin || !aFont.IsOk() )
          return aFont;
      const int winDpi = aWin->GetDPI().y;
-@@ -474,6 +518,7 @@ wxFont LixteenScaleFontForMemoryDC( const wxWindow* aWin, const wxDC& aMemDc, co
+@@ -624,6 +668,7 @@ wxFont LixteenScaleFontForMemoryDC( const wxWindow* aWin, const wxDC& aMemDc, co
          return scaled;
      }
      return aFont;
@@ -348,7 +348,7 @@ index 5583bd9c..6b011d91 100644
  }
  
  wxFont LixteenMakeRoleFont( LIXTEEN_FONT_ROLE aRole, wxFontWeight aWeightOverride )
-@@ -520,6 +565,10 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+@@ -671,6 +716,10 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
      const wxString face      = LixteenGetUiFontFaceName();
      const wxString medFace   = LixteenGetUiMediumFontFaceName();
      const bool     hasNativeMedium = g_roundedMediumLoaded.load( std::memory_order_acquire );
@@ -359,7 +359,7 @@ index 5583bd9c..6b011d91 100644
  
      auto walk = [&]( wxWindow* aWin, auto& self ) -> void
      {
-@@ -551,17 +600,18 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+@@ -703,17 +752,18 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
                  !curFace.IsEmpty() &&
                  ( ( !face.IsEmpty() && curFace.CmpNoCase( face ) == 0 ) ||
                    ( !medFace.IsEmpty() && curFace.CmpNoCase( medFace ) == 0 ) );
@@ -381,7 +381,7 @@ index 5583bd9c..6b011d91 100644
              }
              else if( wxDynamicCast( aWin, wxButton ) ||
                       wxDynamicCast( aWin, wxChoice ) ||
-@@ -592,26 +642,26 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+@@ -744,26 +794,26 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
                  {
                      deltaPt = LixteenGetFontRoleDeltaPt( LIXTEEN_FONT_ROLE::BODY_SECONDARY );
                  }
@@ -415,16 +415,7 @@ index 5583bd9c..6b011d91 100644
 +                deltaPt = std::clamp( FromNativePointSize( curPt - sysDefaultPt ), 0.5, 3.0 );
              }
  
-             RegisterWindowFontOverride( aWin, deltaPt, wxFONTWEIGHT_INVALID );
-@@ -622,7 +672,7 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
-             hasNativeMedium && ( wt == wxFONTWEIGHT_MEDIUM || wt == wxFONTWEIGHT_SEMIBOLD );
-         const wxFontWeight effWt   = useMed ? wxFONTWEIGHT_NORMAL : wt;
-         const wxString&    effFace = useMed ? medFace : face;
--        wxFont updated( wxFontInfo( std::max( 8.0, basePt + deltaPt ) )
-+        wxFont updated( wxFontInfo( ToNativePointSize( std::max( 8.0, basePt + deltaPt ) ) )
-                             .Family( wxFONTFAMILY_SWISS )
-                             .Weight( effWt ) );
-         updated.SetStyle( st );
+             if( std::abs( deltaPt - ( -0.5 ) ) >= 0.01 )
 diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
 index 385aa340..450fa4a9 100644
 --- a/engine/kicad/kicad/CMakeLists.txt
@@ -461,7 +452,7 @@ index 385aa340..450fa4a9 100644
          ${wxWidgets_LIBRARIES}
          core
 diff --git a/engine/kicad/pcbnew/pcb_edit_frame.h b/engine/kicad/pcbnew/pcb_edit_frame.h
-index 524c17aa..906c8574 100644
+index 8a343a12..ff0500ac 100644
 --- a/engine/kicad/pcbnew/pcb_edit_frame.h
 +++ b/engine/kicad/pcbnew/pcb_edit_frame.h
 @@ -63,10 +63,11 @@ class DIALOG_BOARD_SETUP;
@@ -478,10 +469,10 @@ index 524c17aa..906c8574 100644
  #endif
  
 diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
-index 8cba1039..f4b9a9c2 100644
+index 4258122d..b0d6bfd0 100644
 --- a/src/lixteen/CMakeLists.txt
 +++ b/src/lixteen/CMakeLists.txt
-@@ -150,35 +150,68 @@ if(_lixteen_standalone)
+@@ -151,35 +151,68 @@ if(_lixteen_standalone)
              "${CMAKE_CURRENT_SOURCE_DIR}/../../engine/kicad/thirdparty/nlohmann_json"
      )
      target_compile_definitions(lixteen_core PRIVATE JSON_HAS_FILESYSTEM=0)
@@ -572,7 +563,7 @@ index 8cba1039..f4b9a9c2 100644
      if(TARGET pcbcommon)
          target_link_libraries(pcbcommon PUBLIC lixteen_core)
      endif()
-@@ -186,6 +219,10 @@ endif()
+@@ -187,6 +220,10 @@ endif()
  
  if(WIN32)
      target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version)
@@ -583,7 +574,7 @@ index 8cba1039..f4b9a9c2 100644
  endif()
  
  if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
-@@ -350,6 +387,27 @@ else()
+@@ -362,6 +399,27 @@ else()
      target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
  endif()
  target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
@@ -612,7 +603,7 @@ index 8cba1039..f4b9a9c2 100644
      add_custom_command(TARGET lixteen_mcp_server POST_BUILD
          COMMAND ${CMAKE_COMMAND} -E copy_if_different
 diff --git a/src/lixteen/agent/agent_mcp_ipc.cpp b/src/lixteen/agent/agent_mcp_ipc.cpp
-index 7ec2574a..780b1cf3 100644
+index 4f3c4b4f..f4ff3f27 100644
 --- a/src/lixteen/agent/agent_mcp_ipc.cpp
 +++ b/src/lixteen/agent/agent_mcp_ipc.cpp
 @@ -28,6 +28,15 @@
@@ -631,7 +622,7 @@ index 7ec2574a..780b1cf3 100644
  #endif
  
  namespace lixteen::agent
-@@ -999,9 +1008,28 @@ struct LocalNamedPipeServer::Impl
+@@ -1044,9 +1053,28 @@ struct LocalNamedPipeServer::Impl
      AgentToolDispatcher dispatcher;
  #ifdef _WIN32
      HANDLE              stop_event = nullptr;
@@ -660,7 +651,7 @@ index 7ec2574a..780b1cf3 100644
  LocalNamedPipeServer::LocalNamedPipeServer() : m_impl(std::make_unique<Impl>()) {}
  
  LocalNamedPipeServer::~LocalNamedPipeServer()
-@@ -1331,10 +1359,162 @@ bool LocalNamedPipeServer::Start(
+@@ -1376,10 +1404,162 @@ bool LocalNamedPipeServer::Start(
  
      return true;
  #else
@@ -827,7 +818,7 @@ index 7ec2574a..780b1cf3 100644
  #endif
  }
  
-@@ -1355,6 +1535,26 @@ void LocalNamedPipeServer::Stop()
+@@ -1400,6 +1580,26 @@ void LocalNamedPipeServer::Stop()
          ::CloseHandle(m_impl->stop_event);
          m_impl->stop_event = nullptr;
      }
@@ -854,7 +845,7 @@ index 7ec2574a..780b1cf3 100644
  #endif
  }
  
-@@ -1490,11 +1690,119 @@ AgentToolResult CallNamedPipeAgentTool(
+@@ -1535,11 +1735,119 @@ AgentToolResult CallNamedPipeAgentTool(
          SafeJsonStr(parsed, "summary_text"),
      };
  #else
@@ -2332,10 +2323,10 @@ index 00000000..b853cee2
 +    return 2;
 +}
 diff --git a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
-index e7091694..556e57d1 100644
+index e441a6e3..586501df 100644
 --- a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
-@@ -3037,7 +3037,12 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
+@@ -3036,7 +3036,12 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
  
      const MacThemePalette pal       = GetMacPalette(m_dark);
      const int             themeMode = static_cast<int>(pal.mode);
@@ -2349,7 +2340,7 @@ index e7091694..556e57d1 100644
      const bool            filterActiveNow = m_host && m_host->IsActiveSelectionFilterShown();
      const std::string     shuttleScNow =
          m_host ? m_host->GetEffectiveShortcut("lixteen.cross_probe_shuttle") : std::string("F4");
-@@ -3055,10 +3060,18 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
+@@ -3054,10 +3059,18 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
          return;
      }
  
@@ -2403,10 +2394,10 @@ index 961850c5..431ec9db 100644
          {
              return;
 diff --git a/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp b/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp
-index 3f3b6596..1e23348a 100644
+index ae3f7cf2..2a21021e 100644
 --- a/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_context_toolbar.cpp
-@@ -101,11 +101,20 @@ private:
+@@ -102,11 +102,20 @@ private:
          }
          const MacThemePalette pal    = lixteen::wb::GetMacPalette(m_dark);
          const int             slot   = std::clamp(static_cast<int>(pal.mode), 0, 2);
@@ -2428,7 +2419,7 @@ index 3f3b6596..1e23348a 100644
              c.sz     = sz;
              c.dpi100 = dpi100;
              if (c.bmp.IsOk())
-@@ -167,11 +176,20 @@ private:
+@@ -168,11 +177,20 @@ private:
          }
          const MacThemePalette pal    = lixteen::wb::GetMacPalette(m_dark);
          const int             slot   = std::clamp(static_cast<int>(pal.mode), 0, 2);
@@ -2451,7 +2442,7 @@ index 3f3b6596..1e23348a 100644
              c.dpi100 = dpi100;
              if (c.bmp.IsOk())
 diff --git a/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp b/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
-index 72aec3f7..6fc8fad6 100644
+index 938d16ee..8e12dcdd 100644
 --- a/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_dock_ux_controller.cpp
 @@ -27,7 +27,7 @@ namespace lixteen::wb
@@ -2464,26 +2455,22 @@ index 72aec3f7..6fc8fad6 100644
  #ifdef __WXMSW__
      if (!aWin)
 diff --git a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
-index 3a81a818..66f63c60 100644
+index d60418fa..b598c27a 100644
 --- a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
-@@ -169,20 +169,29 @@ LIXTEEN_HELP_CENTER_DIALOG::LIXTEEN_HELP_CENTER_DIALOG(wxWindow*               a
-     m_headerCard->SetSizer(hdrRow);
-     root->Add(m_headerCard, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
- 
--    // Embedded Edge WebView2 Interactive Help App (100% offline local file)
-+    // Embedded WebView Interactive Help App (Edge WebView2 on Windows, WKWebView on macOS)
-     bool webViewCreated = false;
+@@ -241,17 +241,26 @@ void LIXTEEN_HELP_CENTER_DIALOG::initWebViewDeferred()
+     wxSizer* hostSizer = m_webHostPanel->GetSizer();
+     bool     webViewCreated = false;
  #if wxUSE_WEBVIEW
 -    if (!m_helpHtmlPath.empty() && wxWebView::IsBackendAvailable(wxWebViewBackendEdge))
 +    if (!m_helpHtmlPath.empty())
      {
 -        wxWebViewConfiguration cfg = SharedLixteenWebView2Config();
 -        m_webView = wxWebView::New(cfg);
--        if (m_webView && m_webView->Create(this, wxID_ANY, Wx("about:blank"),
+-        if (m_webView && m_webView->Create(m_webHostPanel, wxID_ANY, Wx("about:blank"),
 -                                           wxDefaultPosition, wxDefaultSize, wxNO_BORDER))
 +        bool syncReady = false;
-+        m_webView = CreateLixteenWebView(this, Wx("about:blank"), &syncReady);
++        m_webView = CreateLixteenWebView(m_webHostPanel, Wx("about:blank"), &syncReady);
 +        if (m_webView)
          {
              m_webView->EnableContextMenu(false);
@@ -2503,7 +2490,7 @@ index 3a81a818..66f63c60 100644
              m_webView->Bind(wxEVT_WEBVIEW_CREATED, [this](wxWebViewEvent&) {
                  m_webViewReady = true;
                  if (m_closing || IsBeingDeleted())
-@@ -198,6 +207,7 @@ LIXTEEN_HELP_CENTER_DIALOG::LIXTEEN_HELP_CENTER_DIALOG(wxWindow*               a
+@@ -267,6 +276,7 @@ void LIXTEEN_HELP_CENTER_DIALOG::initWebViewDeferred()
                      m_webView->LoadURL(Wx(url));
                  }
              });
@@ -2511,8 +2498,8 @@ index 3a81a818..66f63c60 100644
  
              m_webView->Bind(wxEVT_WEBVIEW_ERROR, [this](wxWebViewEvent&) {
                  if (!m_webViewReady) m_webViewCreateFailed = true;
-@@ -258,11 +268,6 @@ LIXTEEN_HELP_CENTER_DIALOG::LIXTEEN_HELP_CENTER_DIALOG(wxWindow*               a
-             root->Add(m_webView, 1, wxEXPAND | wxALL, FromDIP(10));
+@@ -328,11 +338,6 @@ void LIXTEEN_HELP_CENTER_DIALOG::initWebViewDeferred()
+                 hostSizer->Add(m_webView, 1, wxEXPAND);
              webViewCreated = true;
          }
 -        else if (m_webView)
@@ -2813,10 +2800,10 @@ index 43baf63c..b886f506 100644
              root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
          }
 diff --git a/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp b/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp
-index 544b1c81..6805f01a 100644
+index 3960f5ee..2fe2770a 100644
 --- a/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_mac_widgets.cpp
-@@ -506,7 +506,7 @@ void MacToolbarButton::onPaint(wxPaintEvent&)
+@@ -518,7 +518,7 @@ void MacToolbarButton::onPaint(wxPaintEvent&)
      MixHash64(key, static_cast<std::uint64_t>(m_minHeightDip));
      MixHash64(key, static_cast<std::uint64_t>(m_fontDeltaPt + 32));
      MixHash64(key, m_forceBold ? 1ULL : 0ULL);
@@ -2825,7 +2812,7 @@ index 544b1c81..6805f01a 100644
      MixHash64(key, static_cast<std::uint64_t>(LixteenGetUiFontTenths()));
      if (m_customDotColour.IsOk())
      {
-@@ -517,7 +517,7 @@ void MacToolbarButton::onPaint(wxPaintEvent&)
+@@ -531,7 +531,7 @@ void MacToolbarButton::onPaint(wxPaintEvent&)
      PaintCacheSlot& slot     = m_paintCache[cacheIdx];
      if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz || slot.key != key)
      {
@@ -2834,16 +2821,17 @@ index 544b1c81..6805f01a 100644
          if (!slot.bmp.IsOk())
          {
              return;
-@@ -1258,14 +1258,14 @@ void MacSegmentedControl::onPaint(wxPaintEvent&)
+@@ -1378,7 +1378,7 @@ void MacSegmentedControl::onPaint(wxPaintEvent&)
      MixHash64(key, static_cast<std::uint64_t>(m_minSegWidthDip));
      MixHash64(key, static_cast<std::uint64_t>(m_heightDip));
      MixHash64(key, static_cast<std::uint64_t>(m_items.size()));
 -    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
 +    MixHash64(key, PaintCacheScaleKey(this));
      MixHash64(key, static_cast<std::uint64_t>(LixteenGetUiFontTenths()));
+     MixHash64(key, m_proportionalSegments ? 1ULL : 0ULL);
  
-     const size_t  modeIdx = static_cast<size_t>(pal.mode) < 3 ? static_cast<size_t>(pal.mode) : 0;
-     SegCacheSlot& slot    = m_paintCache[modeIdx];
+@@ -1395,7 +1395,7 @@ void MacSegmentedControl::onPaint(wxPaintEvent&)
+     m_nextCacheSlot    = (m_nextCacheSlot + 1) % 4;
      if (!slot.valid || !slot.bmp.IsOk() || slot.sz != sz || slot.key != key)
      {
 -        slot.bmp = wxBitmap(sz.x, sz.y, 24);
@@ -2851,25 +2839,37 @@ index 544b1c81..6805f01a 100644
          if (!slot.bmp.IsOk())
          {
              return;
-@@ -1543,7 +1543,7 @@ void MacCardPanel::onPaint(wxPaintEvent&)
+@@ -1676,7 +1676,14 @@ void MacCardPanel::onPaint(wxPaintEvent&)
+     const int patchSz   = radPx + 4;
+     const int spriteMid = 8;
+     const int refDim    = patchSz * 2 + spriteMid;
++#ifdef __WXMSW__
+     const bool use9Slice = (sz.x >= refDim && sz.y >= refDim);
++#else
++    (void)patchSz;
++    (void)spriteMid;
++    (void)refDim;
++    const bool use9Slice = false;
++#endif
+     const wxSize cacheSz = use9Slice ? wxSize(refDim, refDim) : sz;
+ 
+     std::uint64_t key = 14695981039346656037ULL;
+@@ -1684,12 +1691,13 @@ void MacCardPanel::onPaint(wxPaintEvent&)
      MixHash64(key, PackColourRgba(m_fillColour));
      MixHash64(key, PackColourRgba(m_borderColour));
-     MixHash64(key, static_cast<std::uint64_t>(m_radiusDip));
--    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
+     MixHash64(key, static_cast<std::uint64_t>(radPx));
 +    MixHash64(key, PaintCacheScaleKey(this));
+     MixHash64(key, use9Slice ? 1ULL : 0ULL);
  
-     for (const auto& s : m_paintCache)
+     auto& slot = m_paintCache;
+     if (!slot.valid || !slot.bmp.IsOk() || slot.sz != cacheSz || slot.key != key)
      {
-@@ -1556,7 +1556,7 @@ void MacCardPanel::onPaint(wxPaintEvent&)
- 
-     auto& slot = m_paintCache[m_nextCacheSlot];
-     m_nextCacheSlot = (m_nextCacheSlot + 1) % 4;
--    slot.bmp   = wxBitmap(sz.x, sz.y, 24);
-+    slot.bmp   = CreatePaintCacheBitmap(this, sz);
-     slot.valid = false;
-     if (!slot.bmp.IsOk())
-     {
-@@ -1739,14 +1739,14 @@ void MacStatusBadge::onPaint(wxPaintEvent&)
+-        slot.bmp   = wxBitmap(cacheSz.x, cacheSz.y, 24);
++        slot.bmp   = CreatePaintCacheBitmap(this, cacheSz);
+         slot.valid = false;
+         if (!slot.bmp.IsOk())
+         {
+@@ -1974,14 +1982,14 @@ void MacStatusBadge::onPaint(wxPaintEvent&)
      MixHash64(key, static_cast<std::uint64_t>(m_tone));
      MixHash64(key, m_showDot ? 1ULL : 0ULL);
      MixHash64(key, static_cast<std::uint64_t>(m_fontDeltaPt + 32));
@@ -2886,6 +2886,24 @@ index 544b1c81..6805f01a 100644
          if (!slot.bmp.IsOk())
          {
              return;
+@@ -2643,7 +2651,7 @@ void MacDropdownButton::onPaint(wxPaintEvent&)
+     MixHash64(key, PackColourRgba(parentBg));
+     MixHash64(key, swatch.IsOk() ? PackColourRgba(swatch) : 0ULL);
+     MixHash64(key, static_cast<std::uint64_t>(m_selected + 2));
+-    MixHash64(key, static_cast<std::uint64_t>(FromDIP(100)));
++    MixHash64(key, PaintCacheScaleKey(this));
+     MixHash64(key, static_cast<std::uint64_t>(LixteenGetUiFontTenths()));
+     for (wxUniChar ch : label)
+     {
+@@ -2657,7 +2665,7 @@ void MacDropdownButton::onPaint(wxPaintEvent&)
+         return;
+     }
+ 
+-    slot.bmp   = wxBitmap(sz.x, sz.y, 24);
++    slot.bmp   = CreatePaintCacheBitmap(this, sz);
+     slot.valid = false;
+     if (!slot.bmp.IsOk())
+     {
 diff --git a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
 index a35268cd..7a5b4f10 100644
 --- a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
@@ -3045,7 +3063,7 @@ index a35268cd..7a5b4f10 100644
              root->Add(m_fallbackLbl, 1, wxEXPAND | wxALL, FromDIP(32));
          }
 diff --git a/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp b/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp
-index eb04ccf5..5f3b9432 100644
+index 36480471..ae96d9aa 100644
 --- a/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_prompt_studio_dialog.cpp
 @@ -13,6 +13,7 @@
@@ -3057,10 +3075,10 @@ index eb04ccf5..5f3b9432 100644
  #include <wx/stattext.h>
  #include <wx/textctrl.h>
 diff --git a/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
-index 64e266e6..ae5251ca 100644
+index 44712e4b..0a5f5f87 100644
 --- a/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
-@@ -1638,7 +1638,23 @@ private:
+@@ -2494,7 +2494,23 @@ private:
                                                     MacIconId::Refresh, MacButtonVariant::Capsule);
              btnAutoPy->SetMinHeightDip(27);
              btnAutoPy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
@@ -3085,10 +3103,10 @@ index 64e266e6..ae5251ca 100644
                  {
                      m_pythonPathInput->SetValue(found);
 diff --git a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
-index 039ffee7..a8057985 100644
+index 07edb8d1..22c457e9 100644
 --- a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
-@@ -1912,6 +1912,9 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
+@@ -1913,6 +1913,9 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
              ::SetParent(hwnd, targetParent);
          }
      }
@@ -3098,7 +3116,7 @@ index 039ffee7..a8057985 100644
  #else
      if (aPcbPlayer->GetParent() != m_pcbEmbedSlot)
      {
-@@ -1949,6 +1952,9 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
+@@ -1950,6 +1953,9 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
  {
      if (aPcbPlayer && aRestoreTab)
      {
@@ -3108,7 +3126,7 @@ index 039ffee7..a8057985 100644
          aPcbPlayer->SetEmbeddedInWorkbench(true, aRestoreTab);
  #ifdef __WXMSW__
          if (HWND hwnd = static_cast<HWND>(aPcbPlayer->GetHWND());
-@@ -1965,6 +1971,7 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
+@@ -1966,6 +1972,7 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
          {
              aPcbPlayer->Reparent(aRestoreTab);
          }
@@ -3198,10 +3216,10 @@ index 588d55f8..124a8155 100644
  }
  
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
-index 355c98ef..55020450 100644
+index f7d446a6..bf8b9750 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
-@@ -578,6 +578,7 @@ namespace
+@@ -580,6 +580,7 @@ namespace
  
  std::filesystem::path ResolveWindowsUserHomeDir()
  {
@@ -3209,7 +3227,7 @@ index 355c98ef..55020450 100644
      if (const wchar_t* up = _wgetenv(L"USERPROFILE"); up && *up)
      {
          return std::filesystem::path(up);
-@@ -587,6 +588,12 @@ std::filesystem::path ResolveWindowsUserHomeDir()
+@@ -589,6 +590,12 @@ std::filesystem::path ResolveWindowsUserHomeDir()
          const wchar_t* hp = _wgetenv(L"HOMEPATH");
          return std::filesystem::path(std::wstring(hd) + (hp ? hp : L""));
      }
@@ -3222,7 +3240,7 @@ index 355c98ef..55020450 100644
      return {};
  }
  
-@@ -1009,10 +1016,17 @@ bool LIXTEEN_WORKBENCH_HOST::BindCodexGlobalMcpConfig()
+@@ -1019,10 +1026,17 @@ bool LIXTEEN_WORKBENCH_HOST::BindCodexGlobalMcpConfig()
      }
  
      std::filesystem::path codexHome;
@@ -3240,7 +3258,7 @@ index 355c98ef..55020450 100644
      else if (const auto home = ResolveWindowsUserHomeDir(); !home.empty())
      {
          codexHome = home / ".codex";
-@@ -1061,10 +1075,17 @@ bool LIXTEEN_WORKBENCH_HOST::SyncCodexMcpConfigSilent(std::string* aOutDiag)
+@@ -1071,10 +1085,17 @@ bool LIXTEEN_WORKBENCH_HOST::SyncCodexMcpConfigSilent(std::string* aOutDiag)
      }
  
      std::filesystem::path codexHome;
@@ -3259,10 +3277,10 @@ index 355c98ef..55020450 100644
      {
          codexHome = home / ".codex";
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index 7ec798e4..6a6b2c84 100644
+index 3a8830b8..6f8fea50 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-@@ -1444,7 +1444,15 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -1604,7 +1604,15 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
  
  bool LIXTEEN_WORKBENCH_HOST::ShouldEmbedFrame(FRAME_T aFrameType) const
  {
@@ -3278,7 +3296,7 @@ index 7ec798e4..6a6b2c84 100644
  }
  
  void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
-@@ -1578,6 +1586,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1748,6 +1756,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -3303,10 +3321,10 @@ index 7ec798e4..6a6b2c84 100644
      {
          return;
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
-index 1cf329a7..661629d3 100644
+index 8fd5e127..a5f42865 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
-@@ -435,30 +435,30 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
+@@ -921,30 +921,30 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
      }
      m_startupUpdateChecked = true;
  
@@ -3359,7 +3377,7 @@ index 1cf329a7..661629d3 100644
                  return;
              }
 diff --git a/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h b/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h
-index e6e7d970..21cafaf5 100644
+index d7dfc0b0..8484784d 100644
 --- a/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h
 +++ b/src/lixteen/kicad_wb/widgets/mac_widgets_internal.h
 @@ -74,6 +74,29 @@ inline wxFont MakeUiFont(const wxWindow* /*aWin*/, wxFontWeight aWeight, int aDe
@@ -3549,10 +3567,10 @@ index 682181aa..26b2411d 100644
  #include <map>
  #include <set>
 diff --git a/src/lixteen/library/parts_database_io_3d.cpp b/src/lixteen/library/parts_database_io_3d.cpp
-index 0533f837..3f21b9b5 100644
+index a4c226bf..ace0e740 100644
 --- a/src/lixteen/library/parts_database_io_3d.cpp
 +++ b/src/lixteen/library/parts_database_io_3d.cpp
-@@ -1433,7 +1433,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
+@@ -1471,7 +1471,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
          if (std::filesystem::is_regular_file(dbFile, dbEc))
          {
              const auto sz = std::filesystem::file_size(dbFile, dbEc);
@@ -3564,7 +3582,7 @@ index 0533f837..3f21b9b5 100644
              ss << "|db=" << sz << ":" << mt;
          }
          else
-@@ -1443,7 +1446,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
+@@ -1481,7 +1484,10 @@ bool ExportBuiltinStockLibraries(const std::filesystem::path& share_kicad_root,
          if (std::filesystem::is_regular_file(walFile, dbEc))
          {
              const auto wsz = std::filesystem::file_size(walFile, dbEc);
@@ -3577,7 +3595,7 @@ index 0533f837..3f21b9b5 100644
          }
          return ss.str();
 diff --git a/src/lixteen/mcp_server_main.cpp b/src/lixteen/mcp_server_main.cpp
-index 55e5f84f..30836564 100644
+index 605a0590..ea65511b 100644
 --- a/src/lixteen/mcp_server_main.cpp
 +++ b/src/lixteen/mcp_server_main.cpp
 @@ -27,8 +27,13 @@ bool RunMcpBridgeSelfTest()

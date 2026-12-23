@@ -101,9 +101,13 @@ jobs:
           sysctl -n hw.ncpu
           df -h
 
-      - name: Clone Upstream Lixteen_Eda_Public & Apply macOS Core+GUI Patch
+      - name: Clone Upstream Lixteen_Eda_Public (v1.0.23) & Apply macOS Core+GUI Patch
         run: |
-          git clone --depth 1 https://github.com/lsl116-lsl/Lixteen_Eda_Public.git Lixteen_Eda_Public
+          UPSTREAM_COMMIT="333e9a026e19f1c5a42a539f5901fc9950fe67e3"
+          git init Lixteen_Eda_Public
+          git -C Lixteen_Eda_Public remote add origin https://github.com/lsl116-lsl/Lixteen_Eda_Public.git
+          git -C Lixteen_Eda_Public fetch --depth 1 origin "${UPSTREAM_COMMIT}"
+          git -C Lixteen_Eda_Public checkout -f FETCH_HEAD
           git -C Lixteen_Eda_Public apply ../patches/0001-posix-macos-colab-core.patch
           git -C Lixteen_Eda_Public status --short
 
