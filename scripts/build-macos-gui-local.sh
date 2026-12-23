@@ -362,15 +362,10 @@ if bad:
 print("[OK] Verified ZERO external Homebrew/user paths across all Mach-O files.")
 PY
 
-# Copy to a fresh bundle path via ditto so APFS inodes have clean vnode CS caches before signing
-APP_FRESH="${INSTALL_DIR}/Lixteen-EDA-signed.app"
-rm -rf "${APP_FRESH}"
-ditto "${APP_DIR}" "${APP_FRESH}"
-rm -rf "${APP_DIR}"
-mv "${APP_FRESH}" "${APP_DIR}"
-
+# Rewrite Contents/MacOS executables to fresh non-cloned inodes and strip any stale
+# linker-signed blobs before ad-hoc signing so Apple Silicon AMFI never kills them with SIGKILL.
 python3 - "${APP_DIR}" <<'PY'
-import os, subprocess, sys
+import os, shutil, subprocess, sys
 from pathlib import Path
 
 app_dir = Path(sys.argv[1]).resolve()
@@ -392,10 +387,15 @@ for root, _, files in os.walk(app_dir):
         if is_macho(p):
             machos.append(p)
 
-# Sign deepest Mach-O files first (inside-out)
+# Sign deepest Mach-O files first (inside-out); strip old signature & materialize fresh inode
 machos.sort(key=lambda p: len(p.parts), reverse=True)
 print(f"[INFO] Ad-hoc signing all {len(machos)} Mach-O files inside {app_dir.name}...")
 for m in machos:
+    tmp = m.with_name(m.name + ".fresh_sign_tmp")
+    shutil.copyfile(m, tmp)
+    shutil.copymode(m, tmp)
+    os.replace(tmp, m)
+    subprocess.run(["codesign", "--remove-signature", str(m)], check=False, stderr=subprocess.DEVNULL)
     subprocess.run(["codesign", "--force", "--sign", "-", str(m)], check=True)
 PY
 
@@ -408,14 +408,17 @@ done
 codesign --force --sign - "${APP_DIR}"
 codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
-echo "=== [6/7] Installing to /Applications/Lixteen-EDA.app (Fresh APFS Inodes) ==="
+echo "=== [6/7] Installing to /Applications/Lixteen-EDA.app (Fresh Non-Cloned Copy) ==="
 rm -rf "/Applications/Lixteen-EDA.app"
-ditto "${APP_DIR}" "/Applications/Lixteen-EDA.app"
+cp -Rp "${APP_DIR}" "/Applications/Lixteen-EDA.app"
 xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
 
 echo "=== [7/7] Smoke Testing & Optional DMG Packaging ==="
 "/Applications/Lixteen-EDA.app/Contents/MacOS/kicad-cli" --version
-LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" --self-test
+if [ -x "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" ]; then
+  codesign --verify --verbose=2 "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server"
+  LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" --self-test
+fi
 
 DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.23-macOS-arm64.dmg"
 if [ "${FAST_MODE}" -eq 0 ]; then

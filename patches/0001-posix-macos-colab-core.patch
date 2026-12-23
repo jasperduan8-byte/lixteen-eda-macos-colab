@@ -3294,10 +3294,10 @@ index 00000000..5d03160a
 +}  // namespace lixteen::wb
 diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.mm b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
 new file mode 100644
-index 00000000..2578b1ef
+index 00000000..a134e648
 --- /dev/null
 +++ b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,273 @@
 +#include "kicad_wb/lixteen_macos_embed.h"
 +
 +#ifdef __WXOSX__
@@ -3309,6 +3309,7 @@ index 00000000..2578b1ef
 +
 +#include <algorithm>
 +#include <cmath>
++#include <cstdio>
 +
 +namespace lixteen::wb
 +{
@@ -3362,6 +3363,10 @@ index 00000000..2578b1ef
 +        if (curParent)
 +        {
 +            [curParent removeChildWindow:childWin];
++        }
++        if (NSView* contentView = [childWin contentView])
++        {
++            [contentView setHidden:YES];
 +        }
 +    }
 +
@@ -3443,6 +3448,24 @@ index 00000000..2578b1ef
 +    const bool wasShown           = aChildFrame->IsShown();
 +    const bool wasVisibleOnScreen = ([childWin isVisible] == YES);
 +
++    // wxNonOwnedWindow::Create() initializes its wxNSView contentView with setHidden:YES
++    // (wxWidgetCocoaImpl ctor when !peer->IsShown()). Because EDA_BASE_FRAME::Show(true)
++    // skips wxFrame::Show(true) when embedded in the workbench, wxWindowMac::Show(true) ->
++    // GetPeer()->SetVisibility(true) never runs, leaving contentView hidden forever unless
++    // we explicitly unhide it here before ordering childWin on screen.
++    NSView*    contentView      = [childWin contentView];
++    NSView*    wxView           = (NSView*)aChildFrame->GetHandle();
++    const bool wasContentHidden = (contentView != nil && [contentView isHidden]) ||
++                                  (wxView != nil && [wxView isHidden]);
++    if (contentView && [contentView isHidden])
++    {
++        [contentView setHidden:NO];
++    }
++    if (wxView && wxView != contentView && [wxView isHidden])
++    {
++        [wxView setHidden:NO];
++    }
++
 +    // Keep child window at the same window level as the workbench so modal dialogs & popups
 +    // always remain above the embedded editor canvas.
 +    if ([childWin level] != [parentWin level])
@@ -3451,7 +3474,7 @@ index 00000000..2578b1ef
 +    }
 +
 +    // Apply target screen geometry BEFORE revealing to avoid any visible flash at old bounds.
-+    if (frameChanged || !wasShown || !wasVisibleOnScreen)
++    if (frameChanged || !wasShown || !wasVisibleOnScreen || wasContentHidden)
 +    {
 +        [childWin setFrame:screenRect display:NO];
 +    }
@@ -3487,12 +3510,13 @@ index 00000000..2578b1ef
 +                              std::fabs(postFrame.origin.y - screenRect.origin.y) > 0.5 ||
 +                              std::fabs(postFrame.size.width - screenRect.size.width) > 0.5 ||
 +                              std::fabs(postFrame.size.height - screenRect.size.height) > 0.5);
-+    if (postDiff || frameChanged || !wasShown || !wasVisibleOnScreen)
++    if (postDiff || frameChanged || !wasShown || !wasVisibleOnScreen || wasContentHidden)
 +    {
 +        [childWin setFrame:screenRect display:YES];
-+        if (NSView* contentView = [childWin contentView])
++        if (contentView)
 +        {
-+            [contentView setFrameSize:screenRect.size];
++            [contentView setHidden:NO];
++            [contentView setFrame:NSMakeRect(0.0, 0.0, screenRect.size.width, screenRect.size.height)];
 +            [contentView setNeedsDisplay:YES];
 +            for (NSView* sub in [contentView subviews])
 +            {
@@ -3500,6 +3524,18 @@ index 00000000..2578b1ef
 +            }
 +        }
 +        [childWin displayIfNeeded];
++        if (!wasVisibleOnScreen || wasContentHidden)
++        {
++            const NSRect cvf = contentView ? [contentView frame] : NSZeroRect;
++            std::fprintf(stderr,
++                         "[lixteen-mac-view] cvHidden=%d->%d sameView=%d cvFrame=%.0f,%.0f,%.0fx%.0f subviews=%lu\n",
++                         wasContentHidden ? 1 : 0,
++                         (contentView && [contentView isHidden]) ? 1 : 0,
++                         (wxView == contentView) ? 1 : 0,
++                         cvf.origin.x, cvf.origin.y, cvf.size.width, cvf.size.height,
++                         static_cast<unsigned long>(contentView ? [[contentView subviews] count] : 0));
++            std::fflush(stderr);
++        }
 +        // Synchronously notify wxFrame / wxAuiManager of the new client size before caller runs
 +        // GetAuiManager().Update() and ResizeGal() so the canvas gets its real non-zero size immediately.
 +        wxSizeEvent szEvt(wxSize(static_cast<int>(screenRect.size.width),
