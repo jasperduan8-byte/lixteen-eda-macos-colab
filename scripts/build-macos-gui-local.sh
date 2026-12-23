@@ -408,28 +408,27 @@ done
 codesign --force --sign - "${APP_DIR}"
 codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
-echo "=== [6/7] Smoke Testing Lixteen-EDA.app ==="
-"${APP_DIR}/Contents/MacOS/kicad-cli" --version
-LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "${APP_DIR}/Contents/MacOS/lixteen-mcp-server" --self-test
+echo "=== [6/7] Installing to /Applications/Lixteen-EDA.app (Fresh APFS Inodes) ==="
+rm -rf "/Applications/Lixteen-EDA.app"
+ditto "${APP_DIR}" "/Applications/Lixteen-EDA.app"
+xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
 
-echo "=== [7/7] Installing to /Applications/Lixteen-EDA.app ==="
+echo "=== [7/7] Smoke Testing & Optional DMG Packaging ==="
+"/Applications/Lixteen-EDA.app/Contents/MacOS/kicad-cli" --version
+LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" --self-test
+
 DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.23-macOS-arm64.dmg"
 if [ "${FAST_MODE}" -eq 0 ]; then
   DMG_STAGE="${REPO_ROOT}/dmg-stage"
   rm -rf "${DMG_STAGE}" "${DMG_OUT}"
   mkdir -p "${DMG_STAGE}"
-  ditto "${APP_DIR}" "${DMG_STAGE}/Lixteen-EDA.app"
+  ditto "/Applications/Lixteen-EDA.app" "${DMG_STAGE}/Lixteen-EDA.app"
   ln -s /Applications "${DMG_STAGE}/Applications"
   hdiutil create -volname "Lixteen EDA" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
   shasum -a 256 "${DMG_OUT}" > "${DMG_OUT}.sha256"
 else
   echo "[INFO] Skipping DMG compression in --fast mode (run without --fast to package .dmg)."
 fi
-
-rm -rf "/Applications/Lixteen-EDA.app"
-ditto "${APP_DIR}" "/Applications/Lixteen-EDA.app"
-xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
-"/Applications/Lixteen-EDA.app/Contents/MacOS/kicad-cli" --version
 
 echo ""
 echo "================================================================"
