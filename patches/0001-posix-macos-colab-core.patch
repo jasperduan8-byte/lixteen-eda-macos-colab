@@ -229,6 +229,30 @@ index 3337eaaf..8a3e4337 100644
          }
      }
      else    // is specctraMode, tests in this block should not occur in KiCad mode.
+diff --git a/engine/kicad/common/gal/opengl/opengl_compositor.cpp b/engine/kicad/common/gal/opengl/opengl_compositor.cpp
+index 53fe88f4..c957c550 100644
+--- a/engine/kicad/common/gal/opengl/opengl_compositor.cpp
++++ b/engine/kicad/common/gal/opengl/opengl_compositor.cpp
+@@ -111,6 +111,11 @@ void OPENGL_COMPOSITOR::Initialize()
+     {
+     case GAL_ANTIALIASING_MODE::AA_FAST:
+     {
++#ifdef __APPLE__
++        // On macOS Retina (2x HiDPI) OpenGL 2.1-over-Metal, avoid multi-attachment MSAA FBO
++        // glBlitFramebuffer resolves; native 2x Retina single-sample FBO is crisp and reliable.
++        m_antialiasing = std::make_unique<ANTIALIASING_NONE>( this );
++#else
+         // Prefer hardware 4x MSAA over post-process SMAA in AA_FAST: SMAA's 5-pixel luma edge
+         // filter smears high-contrast 1px schematic strokes & hinted glyphs, whereas hardware
+         // 4x MSAA gives true 4-subsample geometric edge coverage at 1x fragment shading cost
+@@ -131,6 +136,7 @@ void OPENGL_COMPOSITOR::Initialize()
+         {
+             m_antialiasing = std::make_unique<ANTIALIASING_SMAA>( this );
+         }
++#endif
+         break;
+     }
+     case GAL_ANTIALIASING_MODE::AA_HIGHQUALITY:
 diff --git a/engine/kicad/common/lixteen_theme_bridge.cpp b/engine/kicad/common/lixteen_theme_bridge.cpp
 index bf33420b..d6d3395b 100644
 --- a/engine/kicad/common/lixteen_theme_bridge.cpp
@@ -1115,6 +1139,41 @@ index 4f3c4b4f..f4ff3f27 100644
  #endif
  }
  
+diff --git a/src/lixteen/agent/mcp_prompt_catalog.cpp b/src/lixteen/agent/mcp_prompt_catalog.cpp
+index a75454ea..3f1fab2c 100644
+--- a/src/lixteen/agent/mcp_prompt_catalog.cpp
++++ b/src/lixteen/agent/mcp_prompt_catalog.cpp
+@@ -23,6 +23,10 @@
+ #ifndef NOMINMAX
+ #define NOMINMAX
+ #endif
++#elif defined(__APPLE__)
++#include <mach-o/dyld.h>
++#endif
++#ifdef _WIN32
+ #include <windows.h>
+ #endif
+ 
+@@ -287,6 +291,19 @@ std::filesystem::path GetExeDirPath()
+     {
+         return std::filesystem::path(buf, buf + len).parent_path();
+     }
++#elif defined(__APPLE__)
++    uint32_t sz = 0;
++    _NSGetExecutablePath(nullptr, &sz);
++    if (sz > 1)
++    {
++        std::string buf(sz, '\0');
++        if (_NSGetExecutablePath(buf.data(), &sz) == 0)
++        {
++            std::error_code ec;
++            auto p = std::filesystem::weakly_canonical(std::filesystem::path(buf.c_str()), ec);
++            return (ec ? std::filesystem::path(buf.c_str()) : p).parent_path();
++        }
++    }
+ #endif
+     return {};
+ }
 diff --git a/src/lixteen/ai/ai_check_engine.cpp b/src/lixteen/ai/ai_check_engine.cpp
 index 501229ff..c24c309e 100644
 --- a/src/lixteen/ai/ai_check_engine.cpp
@@ -2499,10 +2558,27 @@ index bba44d7e..c1b04580 100644
          int w = 0, th = 0;
          dc.GetTextExtent(wxString::FromUTF8("布通 100%"), &w, &th);
 diff --git a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
-index e441a6e3..586501df 100644
+index e441a6e3..fe21484c 100644
 --- a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
-@@ -3036,7 +3036,12 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
+@@ -1,6 +1,7 @@
+ #include "kicad_wb/lixteen_canvas_link_bar.h"
+ 
+ #include "kicad_wb/lixteen_mac_widgets.h"
++#include "kicad_wb/lixteen_macos_embed.h"
+ #include "kicad_wb/lixteen_split_workspace.h"
+ #include "kicad_wb/lixteen_workbench_host.h"
+ 
+@@ -229,6 +230,8 @@ public:
+             ::SetWindowLongPtrW(hwnd, GWL_EXSTYLE,
+                                 ex | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT);
+         }
++#elif defined(__WXOSX__)
++        lixteen::wb::LixteenMacMakeTooltipNonActivatingClickThrough(this);
+ #endif
+         Bind(wxEVT_PAINT, &LixteenToolbarTooltipPopup::onPaint, this);
+         Bind(wxEVT_ERASE_BACKGROUND, [](wxEraseEvent&) {});
+@@ -3036,7 +3039,12 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
  
      const MacThemePalette pal       = GetMacPalette(m_dark);
      const int             themeMode = static_cast<int>(pal.mode);
@@ -2516,7 +2592,7 @@ index e441a6e3..586501df 100644
      const bool            filterActiveNow = m_host && m_host->IsActiveSelectionFilterShown();
      const std::string     shuttleScNow =
          m_host ? m_host->GetEffectiveShortcut("lixteen.cross_probe_shuttle") : std::string("F4");
-@@ -3054,10 +3059,18 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
+@@ -3054,10 +3062,18 @@ void LIXTEEN_CANVAS_LINK_BAR::onPaint(wxPaintEvent&)
          return;
      }
  
@@ -3169,10 +3245,10 @@ index 3960f5ee..2fe2770a 100644
      {
 diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.h b/src/lixteen/kicad_wb/lixteen_macos_embed.h
 new file mode 100644
-index 00000000..f39cf880
+index 00000000..5d03160a
 --- /dev/null
 +++ b/src/lixteen/kicad_wb/lixteen_macos_embed.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,43 @@
 +#pragma once
 +
 +#include <wx/gdicmn.h>
@@ -3208,15 +3284,20 @@ index 00000000..f39cf880
 + */
 +void LixteenMacDetachAndHideEmbeddedChildFrame(wxTopLevelWindow* aChildFrame);
 +
++/**
++ * Make a floating tooltip popup window click-through and non-activating on macOS.
++ */
++void LixteenMacMakeTooltipNonActivatingClickThrough(wxWindow* aPopupWindow);
++
 +#endif  // __WXOSX__
 +
 +}  // namespace lixteen::wb
 diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.mm b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
 new file mode 100644
-index 00000000..5a931e3b
+index 00000000..2578b1ef
 --- /dev/null
 +++ b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,237 @@
 +#include "kicad_wb/lixteen_macos_embed.h"
 +
 +#ifdef __WXOSX__
@@ -3413,13 +3494,42 @@ index 00000000..5a931e3b
 +        {
 +            [contentView setFrameSize:screenRect.size];
 +            [contentView setNeedsDisplay:YES];
++            for (NSView* sub in [contentView subviews])
++            {
++                [sub setNeedsDisplay:YES];
++            }
 +        }
 +        [childWin displayIfNeeded];
++        // Synchronously notify wxFrame / wxAuiManager of the new client size before caller runs
++        // GetAuiManager().Update() and ResizeGal() so the canvas gets its real non-zero size immediately.
++        wxSizeEvent szEvt(wxSize(static_cast<int>(screenRect.size.width),
++                                 static_cast<int>(screenRect.size.height)),
++                          aChildFrame->GetId());
++        szEvt.SetEventObject(aChildFrame);
++        aChildFrame->ProcessWindowEvent(szEvt);
++        aChildFrame->Layout();
 +        aChildFrame->SendSizeEvent();
 +        return true;
 +    }
 +
 +    return false;
++}
++
++void LixteenMacMakeTooltipNonActivatingClickThrough(wxWindow* aPopupWindow)
++{
++    if (!aPopupWindow || aPopupWindow->IsBeingDeleted())
++    {
++        return;
++    }
++    NSView*   v   = (NSView*)aPopupWindow->GetHandle();
++    NSWindow* win = v ? [v window] : nil;
++    if (!win)
++    {
++        return;
++    }
++    [win setIgnoresMouseEvents:YES];
++    [win setHasShadow:YES];
++    [win setLevel:NSPopUpMenuWindowLevel];
 +}
 +
 +}  // namespace lixteen::wb
@@ -3782,10 +3892,22 @@ index 588d55f8..124a8155 100644
  }
  
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
-index f7d446a6..bf8b9750 100644
+index f7d446a6..c3591f90 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
-@@ -580,6 +580,7 @@ namespace
+@@ -1,6 +1,11 @@
+ #include "kicad_wb/lixteen_workbench_host_internal.h"
+ #include "lixteen/agent/agent_interaction.h"
+ 
++#ifndef __WXMSW__
++#include <cstdlib>
++#include <unistd.h>
++#endif
++
+ using namespace lixteen::wb::host_detail;
+ 
+ lixteen::ai::AiEndpointConfig LIXTEEN_WORKBENCH_HOST::LoadAiEndpointConfig() const
+@@ -580,6 +585,7 @@ namespace
  
  std::filesystem::path ResolveWindowsUserHomeDir()
  {
@@ -3793,7 +3915,7 @@ index f7d446a6..bf8b9750 100644
      if (const wchar_t* up = _wgetenv(L"USERPROFILE"); up && *up)
      {
          return std::filesystem::path(up);
-@@ -589,6 +590,12 @@ std::filesystem::path ResolveWindowsUserHomeDir()
+@@ -589,6 +595,12 @@ std::filesystem::path ResolveWindowsUserHomeDir()
          const wchar_t* hp = _wgetenv(L"HOMEPATH");
          return std::filesystem::path(std::wstring(hd) + (hp ? hp : L""));
      }
@@ -3806,7 +3928,7 @@ index f7d446a6..bf8b9750 100644
      return {};
  }
  
-@@ -1019,10 +1026,17 @@ bool LIXTEEN_WORKBENCH_HOST::BindCodexGlobalMcpConfig()
+@@ -1019,10 +1031,17 @@ bool LIXTEEN_WORKBENCH_HOST::BindCodexGlobalMcpConfig()
      }
  
      std::filesystem::path codexHome;
@@ -3824,7 +3946,7 @@ index f7d446a6..bf8b9750 100644
      else if (const auto home = ResolveWindowsUserHomeDir(); !home.empty())
      {
          codexHome = home / ".codex";
-@@ -1071,10 +1085,17 @@ bool LIXTEEN_WORKBENCH_HOST::SyncCodexMcpConfigSilent(std::string* aOutDiag)
+@@ -1071,10 +1090,17 @@ bool LIXTEEN_WORKBENCH_HOST::SyncCodexMcpConfigSilent(std::string* aOutDiag)
      }
  
      std::filesystem::path codexHome;
@@ -3842,8 +3964,44 @@ index f7d446a6..bf8b9750 100644
      else if (const auto home = ResolveWindowsUserHomeDir(); !home.empty())
      {
          codexHome = home / ".codex";
+@@ -1332,7 +1358,7 @@ void LIXTEEN_WORKBENCH_HOST::startMcpPipeServer()
+ #ifdef __WXMSW__
+         ::GetCurrentProcessId();
+ #else
+-        0UL;
++        static_cast<unsigned long>(::getpid());
+ #endif
+     m_mcpSessionToken       = lixteen::agent::GenerateSessionTokenHex(16);
+     m_mcpSessionFilePath    = lixteen::agent::ResolveDefaultMcpSessionFilePath();
+@@ -1383,6 +1409,8 @@ void LIXTEEN_WORKBENCH_HOST::startMcpPipeServer()
+     lixteen::agent::WriteMcpSessionFile(m_mcpSessionFilePath, sess);
+ #ifdef __WXMSW__
+     SetEnvironmentVariableW(L"LIXTEEN_MCP_SESSION_FILE", m_mcpSessionFilePath.wstring().c_str());
++#else
++    ::setenv("LIXTEEN_MCP_SESSION_FILE", m_mcpSessionFilePath.string().c_str(), 1);
+ #endif
+     if (!isAutoTestModeActive())
+     {
+@@ -1397,7 +1425,7 @@ void LIXTEEN_WORKBENCH_HOST::stopMcpPipeServer()
+ #ifdef __WXMSW__
+         ::GetCurrentProcessId();
+ #else
+-        0UL;
++        static_cast<unsigned long>(::getpid());
+ #endif
+     if (!m_mcpSessionFilePath.empty() && !m_mcpSessionToken.empty())
+     {
+@@ -1405,6 +1433,8 @@ void LIXTEEN_WORKBENCH_HOST::stopMcpPipeServer()
+     }
+ #ifdef __WXMSW__
+     SetEnvironmentVariableW(L"LIXTEEN_MCP_SESSION_FILE", nullptr);
++#else
++    ::unsetenv("LIXTEEN_MCP_SESSION_FILE");
+ #endif
+     m_mcpIpcServer.Stop();
+ }
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index 3a8830b8..dd201674 100644
+index 3a8830b8..13d873bb 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 @@ -4,6 +4,7 @@
@@ -3933,13 +4091,20 @@ index 3a8830b8..dd201674 100644
      const bool   rectChanged = (m_player->GetRect() != newBounds);
      if (rectChanged)
      {
-@@ -416,15 +445,27 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+@@ -416,15 +445,62 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
              m_playerAuiSyncedWhileShown = false;
          }
      }
 +#endif
      if (m_player->IsShown() && (aForce || rectChanged || !m_playerAuiSyncedWhileShown))
      {
++#ifdef __WXOSX__
++        if (wxAuiPaneInfo& drawPane = m_player->GetAuiManager().GetPane(wxS("DrawFrame"));
++            drawPane.IsOk() && !drawPane.IsShown())
++        {
++            drawPane.Show(true);
++        }
++#endif
          m_player->GetAuiManager().Update();
          if (EDA_DRAW_FRAME* df = dynamic_cast<EDA_DRAW_FRAME*>(m_player))
          {
@@ -3948,11 +4113,39 @@ index 3a8830b8..dd201674 100644
 +            if (EDA_DRAW_PANEL_GAL* canvas = df->GetCanvas())
              {
 -                canvas->ResizeGal();
++#ifdef __WXOSX__
++                if (!canvas->IsShown())
++                {
++                    canvas->Show(true);
++                }
++                const wxSize fcsz = m_player->GetClientSize();
++                const wxSize csz  = canvas->GetClientSize();
++                std::fprintf(stderr,
++                             "[lixteen-mac-embed] frame=%d fClient=%dx%d canvas=%dx%d shown=%d/%d backend=%d galInit=%d galVis=%d\n",
++                             static_cast<int>(m_frameType),
++                             fcsz.x, fcsz.y, csz.x, csz.y,
++                             m_player->IsShownOnScreen() ? 1 : 0,
++                             canvas->IsShownOnScreen() ? 1 : 0,
++                             static_cast<int>(canvas->GetBackend()),
++                             (canvas->GetGAL() && canvas->GetGAL()->IsInitialized()) ? 1 : 0,
++                             (canvas->GetGAL() && canvas->GetGAL()->IsVisible()) ? 1 : 0);
++                std::fflush(stderr);
++#endif
 +                if (canvas->GetGAL() && canvas->GetGAL()->IsInitialized())
 +                {
-+                    canvas->ResizeGal(aForce);
++                    canvas->ResizeGal(true);
 +#ifdef __WXOSX__
 +                    canvas->ForceRefresh();
++                    wxWindowRef canvasRef(canvas);
++                    CallAfter([canvasRef]()
++                    {
++                        if (auto* gal = dynamic_cast<EDA_DRAW_PANEL_GAL*>(canvasRef.get());
++                            gal && gal->IsShownOnScreen())
++                        {
++                            gal->ResizeGal(true);
++                            gal->ForceRefresh();
++                        }
++                    });
 +#endif
 +                }
 +#ifdef __WXOSX__
@@ -3964,7 +4157,7 @@ index 3a8830b8..dd201674 100644
              }
          }
          m_playerAuiSyncedWhileShown = true;
-@@ -440,6 +481,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
+@@ -440,6 +516,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
      aEvent.Skip();
  }
  
@@ -3982,7 +4175,7 @@ index 3a8830b8..dd201674 100644
  void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
  {
      if (m_splitBorrowed)
-@@ -457,11 +509,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+@@ -457,11 +544,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
                  return;
              }
  
@@ -3998,7 +4191,7 @@ index 3a8830b8..dd201674 100644
  
              if (EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>(m_player))
              {
-@@ -487,10 +543,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+@@ -487,10 +578,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
          }
          else
          {
@@ -4013,7 +4206,7 @@ index 3a8830b8..dd201674 100644
          }
      }
  
-@@ -687,6 +747,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
+@@ -687,6 +782,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
      m_appClosing                  = true;
      m_suppressAutoActivateOnClose = true;
  
@@ -4033,7 +4226,7 @@ index 3a8830b8..dd201674 100644
      LixteenRegisterBottomLoadStatusSink({});
      if (m_loadStatusClearTimer)
      {
-@@ -1535,28 +1608,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -1535,28 +1643,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
          m_managerFrame->Bind(wxEVT_ICONIZE, [this, aliveWeak](wxIconizeEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
@@ -4147,7 +4340,7 @@ index 3a8830b8..dd201674 100644
          m_managerFrame->Bind(wxEVT_ACTIVATE, [this, aliveWeak](wxActivateEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
-@@ -1630,7 +1774,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1630,7 +1809,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
      aPlayer->Show(false);
      aPlayer->SetSizeHints(120, 120, -1, -1);
  
@@ -4156,7 +4349,7 @@ index 3a8830b8..dd201674 100644
      if (wxMenuBar* oldMenu = aPlayer->GetMenuBar())
      {
          aPlayer->SetMenuBar(nullptr);
-@@ -1659,6 +1803,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1659,6 +1838,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
          ::SetWindowPos(hwnd, nullptr, 0, 0, initW, initH,
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
      }
@@ -4167,7 +4360,7 @@ index 3a8830b8..dd201674 100644
  #else
      aPlayer->Reparent(tab);
      aPlayer->SetSize(0, 0, initW, initH);
-@@ -1748,6 +1896,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1748,6 +1931,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -4191,7 +4384,7 @@ index 3a8830b8..dd201674 100644
      if (!m_notebook)
      {
          return;
-@@ -1776,7 +1941,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
+@@ -1776,7 +1976,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
                  m_notebook->SetPageText(static_cast<size_t>(idx), newLabel);
              }
              syncPlayerChromeIfNeeded(aPlayer);
@@ -4203,7 +4396,7 @@ index 3a8830b8..dd201674 100644
          }
          tab->Show(false);
          // StripNotebookBordersAndSyncTheme + SyncPlayerBounds keep the newly embedded tab ready;
-@@ -1927,6 +2096,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
+@@ -1927,6 +2131,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
              ::ShowWindow(hwnd, SW_HIDE);
          }
      }
@@ -4212,7 +4405,7 @@ index 3a8830b8..dd201674 100644
  #endif
  
      if (tab)
-@@ -2066,9 +2237,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
+@@ -2066,9 +2272,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
          {
              if (KIWAY_PLAYER* inactivePlayer = inactiveTab->GetPlayer())
              {
@@ -4231,7 +4424,7 @@ index 3a8830b8..dd201674 100644
                  }
              }
          }
-@@ -2232,9 +2410,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2232,9 +2445,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      if (KIWAY_PLAYER* inactivePl = inactiveTab->GetPlayer())
                      {
@@ -4250,7 +4443,7 @@ index 3a8830b8..dd201674 100644
                          }
                      }
                  }
-@@ -2342,6 +2527,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2342,6 +2562,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      m_managerFrame->GetProjectTreePane()->HighlightActiveFile(
                          aPlayer->GetActiveViewFileName());
                  }
@@ -4264,7 +4457,7 @@ index 3a8830b8..dd201674 100644
                  if (!aPlayer->IsShown())
                  {
                      aPlayer->Show(true);
-@@ -2351,6 +2543,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2351,6 +2578,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      editorTab->Show(true);
                  }
                  editorTab->SyncPlayerBounds(false);
@@ -4272,7 +4465,7 @@ index 3a8830b8..dd201674 100644
                  syncPlayerChromeIfNeeded(aPlayer);
                  flushPlayerThemeIfNeeded(aPlayer);
                  focusCanvas = aPlayer->GetToolCanvas();
-@@ -2433,6 +2626,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2433,6 +2661,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      ::InvalidateRect(galHwnd, nullptr, FALSE);
                  }
@@ -4282,7 +4475,7 @@ index 3a8830b8..dd201674 100644
  #else
                  galCanvas->Refresh();
  #endif
-@@ -2590,7 +2786,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
+@@ -2590,7 +2821,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
          m_floatingLoadPill = pill;
      }
  
@@ -4417,6 +4610,25 @@ index d7dfc0b0..8484784d 100644
  struct CrispTextRun
  {
      wxString text;
+diff --git a/src/lixteen/kicad_wb/workspace/workspace_project_tree_menu.cpp b/src/lixteen/kicad_wb/workspace/workspace_project_tree_menu.cpp
+index ac7d2534..f9fbf0ca 100644
+--- a/src/lixteen/kicad_wb/workspace/workspace_project_tree_menu.cpp
++++ b/src/lixteen/kicad_wb/workspace/workspace_project_tree_menu.cpp
+@@ -136,6 +136,14 @@ std::vector<lixteen::wb::LixteenMenuEntry> LIXTEEN_WORKBENCH_HOST::BuildProjectT
+             ::wxExecute(wxString::Format(wxS("explorer.exe /select,\"%s\""), w), wxEXEC_ASYNC);
+             return;
+         }
++#elif defined(__WXOSX__)
++        if (!isCat && !isGrp && !isDir && !itemFsPath.empty() && std::filesystem::exists(itemFsPath, ec))
++        {
++            const std::string p = itemFsPath.lexically_normal().string();
++            const char* argv[]  = {"open", "-R", p.c_str(), nullptr};
++            ::wxExecute(const_cast<char**>(argv), wxEXEC_ASYNC);
++            return;
++        }
+ #endif
+         std::filesystem::path dirToOpen;
+         if (!isCat && !isGrp && isDir && !itemFsPath.empty() && std::filesystem::exists(itemFsPath, ec))
 diff --git a/src/lixteen/library/lcsc_easyeda_converter.cpp b/src/lixteen/library/lcsc_easyeda_converter.cpp
 index 49622edb..75f3a929 100644
 --- a/src/lixteen/library/lcsc_easyeda_converter.cpp
