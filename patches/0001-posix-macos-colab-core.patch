@@ -229,6 +229,104 @@ index 3337eaaf..8a3e4337 100644
          }
      }
      else    // is specctraMode, tests in this block should not occur in KiCad mode.
+diff --git a/engine/kicad/common/font/fontconfig.cpp b/engine/kicad/common/font/fontconfig.cpp
+index 9e651d28..23e5d644 100644
+--- a/engine/kicad/common/font/fontconfig.cpp
++++ b/engine/kicad/common/font/fontconfig.cpp
+@@ -37,6 +37,13 @@
+ #include <filesystem>
+ #include <mutex>
+ #include <set>
++#elif defined( __APPLE__ )
++#include <mach-o/dyld.h>
++#include <cctype>
++#include <filesystem>
++#include <set>
++#include <string>
++#include <vector>
+ #endif
+ 
+ using namespace fontconfig;
+@@ -221,6 +228,70 @@ static void registerBundledLixteenFonts()
+         }
+     } );
+ }
++#elif defined( __APPLE__ )
++static void registerBundledLixteenFonts()
++{
++    static std::once_flag s_fontsOnce;
++    std::call_once( s_fontsOnce, []()
++    {
++        if( !g_fcInitSuccess )
++            return;
++
++        FcConfig* config = FcConfigGetCurrent();
++        if( !config )
++            return;
++
++        uint32_t          bufSize = 1024;
++        std::vector<char> exeBuf( bufSize, '\0' );
++        if( _NSGetExecutablePath( exeBuf.data(), &bufSize ) != 0 )
++        {
++            exeBuf.resize( bufSize + 1, '\0' );
++            if( _NSGetExecutablePath( exeBuf.data(), &bufSize ) != 0 )
++                return;
++        }
++
++        std::error_code             ec;
++        const std::filesystem::path exePath =
++                std::filesystem::weakly_canonical( std::filesystem::path( exeBuf.data() ), ec );
++        const std::filesystem::path exeDir = exePath.parent_path();
++
++        const std::filesystem::path candidateDirs[] = {
++            exeDir / ".." / "SharedSupport" / "fonts",
++            exeDir / ".." / "Resources" / "fonts",
++            exeDir / ".." / "share" / "kicad" / "fonts",
++            exeDir / ".." / ".." / "share" / "kicad" / "fonts",
++            exeDir / ".." / ".." / ".." / "assets" / "fonts"
++        };
++
++        std::set<std::string> seenFilenames;
++        for( const auto& rawDir : candidateDirs )
++        {
++            const std::filesystem::path dir = rawDir.lexically_normal();
++            if( !std::filesystem::exists( dir, ec ) || !std::filesystem::is_directory( dir, ec ) )
++                continue;
++
++            for( const auto& entry : std::filesystem::directory_iterator( dir, ec ) )
++            {
++                if( ec || !entry.is_regular_file( ec ) )
++                    continue;
++
++                std::string ext = entry.path().extension().string();
++                for( char& ch : ext )
++                    ch = static_cast<char>( std::tolower( static_cast<unsigned char>( ch ) ) );
++
++                if( ext != ".ttf" && ext != ".otf" && ext != ".ttc" )
++                    continue;
++
++                const std::string fname = entry.path().filename().string();
++                if( !seenFilenames.insert( fname ).second )
++                    continue;
++
++                const std::string fullPath = entry.path().lexically_normal().string();
++                FcConfigAppFontAddFile( config, reinterpret_cast<const FcChar8*>( fullPath.c_str() ) );
++            }
++        }
++    } );
++}
+ #endif
+ 
+ FONTCONFIG* Fontconfig()
+@@ -232,7 +303,7 @@ FONTCONFIG* Fontconfig()
+         ensureWindowsFontconfigEnv();
+ #endif
+         bootstrapFc();
+-#ifdef __WIN32__
++#if defined( __WIN32__ ) || defined( __APPLE__ )
+         registerBundledLixteenFonts();
+ #endif
+         g_config = new FONTCONFIG();
 diff --git a/engine/kicad/common/gal/opengl/opengl_compositor.cpp b/engine/kicad/common/gal/opengl/opengl_compositor.cpp
 index 53fe88f4..c957c550 100644
 --- a/engine/kicad/common/gal/opengl/opengl_compositor.cpp
@@ -575,6 +673,117 @@ index c5e63617..8da7368f 100644
          return static_cast<wxBitmapButton*>( item->GetWindow() );
  
      return nullptr;
+diff --git a/engine/kicad/eeschema/sch_io/orcad/orcad_converter_sheet.cpp b/engine/kicad/eeschema/sch_io/orcad/orcad_converter_sheet.cpp
+index ec8ce9e3..642b59e2 100644
+--- a/engine/kicad/eeschema/sch_io/orcad/orcad_converter_sheet.cpp
++++ b/engine/kicad/eeschema/sch_io/orcad/orcad_converter_sheet.cpp
+@@ -6861,12 +6861,25 @@ void ORCAD_CONVERTER::placeOffpageConnectors( const ORCAD_RAW_PAGE& aPage, SCH_S
+                                              offpage.x, offpage.y ) );
+         }
+ 
+-        // In Lixteen EDA, SCH_LABEL ("网络标号") already connects globally across all non-repeated
+-        // sheets via CONNECTION_GRAPH::IsGlobalNetLabelSheet(). Adapt OrCAD Off-Page Connectors
+-        // directly into native Lixteen global SCH_LABEL net labels instead of SCH_GLOBALLABEL
+-        // port boxes so multi-page Cadence schematics use clean native global net labels.
+-        SCH_LABEL* label = new SCH_LABEL( *position, FromOrcadString( net ) );
+-        SPIN_STYLE spin = spinAwayFromWire( VECTOR2I( offpage.x, offpage.y ) );
++        // Preserve full OrCAD Off-Page Connector semantics (directional port shape, color, and
++        // cross-sheet references) using KiCad's native global label SCH_GLOBALLABEL.
++        SCH_GLOBALLABEL* label = new SCH_GLOBALLABEL( *position, FromOrcadString( net ) );
++        SPIN_STYLE       spin = spinAwayFromWire( VECTOR2I( offpage.x, offpage.y ) );
++        wxString         offpageSym = FromOrcadString( connector.name ).Upper();
++        LABEL_FLAG_SHAPE offpageShape = LABEL_FLAG_SHAPE::L_BIDI;
++
++        if( offpageSym.Contains( wxS( "BIDIR" ) ) || offpageSym.Contains( wxS( "_BI" ) ) )
++            offpageShape = LABEL_FLAG_SHAPE::L_BIDI;
++        else if( offpageSym.Contains( wxS( "TRISTATE" ) ) || offpageSym.Contains( wxS( "3STATE" ) ) )
++            offpageShape = LABEL_FLAG_SHAPE::L_TRISTATE;
++        else if( offpageSym.Contains( wxS( "LEFT-R" ) ) || offpageSym.Contains( wxS( "RIGHT-L" ) )
++                 || offpageSym.Contains( wxS( "INPUT" ) ) || offpageSym.EndsWith( wxS( "_IN" ) ) )
++            offpageShape = LABEL_FLAG_SHAPE::L_INPUT;
++        else if( offpageSym.Contains( wxS( "LEFT-L" ) ) || offpageSym.Contains( wxS( "RIGHT-R" ) )
++                 || offpageSym.Contains( wxS( "OUTPUT" ) ) || offpageSym.EndsWith( wxS( "_OUT" ) ) )
++            offpageShape = LABEL_FLAG_SHAPE::L_OUTPUT;
++
++        label->SetShape( offpageShape );
+         label->SetSpinStyle( spin );
+ 
+         const ORCAD_DISPLAY_PROP* displayedName = finishInterfaceLabel( connector, label, *sourceWires, aScreen );
+@@ -6964,17 +6977,11 @@ void ORCAD_CONVERTER::placePorts( const ORCAD_RAW_PAGE& aPage, SCH_SCREEN* aScre
+         SCH_LABEL_BASE* label;
+ 
+         if( aHierarchical )
+-        {
+             label = new SCH_HIERLABEL( *position, FromOrcadString( net ) );
+-            label->SetShape( shape );
+-        }
+         else
+-        {
+-            // Flat top-level OrCAD ports act as global off-page connections; adapt to native
+-            // Lixteen global SCH_LABEL net labels as well.
+-            label = new SCH_LABEL( *position, FromOrcadString( net ) );
+-        }
++            label = new SCH_GLOBALLABEL( *position, FromOrcadString( net ) );
+ 
++        label->SetShape( shape );
+         label->SetSpinStyle( spinAwayFromWire( pos ) );
+         finishInterfaceLabel( port, label, *sourceWires, aScreen );
+     }
+@@ -7015,16 +7022,7 @@ const ORCAD_DISPLAY_PROP* ORCAD_CONVERTER::finishInterfaceLabel( const ORCAD_GRA
+         return it != aGraphic.displayProps.end() ? &*it : nullptr;
+     };
+ 
+-    // Preserve native Lixteen theme-adaptive LAYER_LOCLABEL color for converted global net
+-    // labels (SCH_LABEL), while keeping explicit OrCAD colors for hierarchical/global port boxes.
+-    if( aLabel->Type() != SCH_LABEL_T )
+-        aLabel->SetTextColor( OrcadColor( aGraphic.color ) );
+-
+-    if( SCH_GLOBALLABEL* global = dynamic_cast<SCH_GLOBALLABEL*>( aLabel ) )
+-    {
+-        if( SCH_FIELD* refs = global->GetField( FIELD_T::INTERSHEET_REFS ) )
+-            refs->SetVisible( false );
+-    }
++    aLabel->SetTextColor( OrcadColor( aGraphic.color ) );
+ 
+     const ORCAD_DISPLAY_PROP* displayedName = findDisplay( "Name" );
+     const ORCAD_DISPLAY_PROP* displayedIref = findDisplay( "IREF" );
+@@ -7037,8 +7035,35 @@ const ORCAD_DISPLAY_PROP* ORCAD_CONVERTER::finishInterfaceLabel( const ORCAD_GRA
+         applyFont( aLabel, fontId );
+     }
+ 
+-    if( storedIref != aGraphic.props.end() && displayedIref && OrcadDisplayPropVisible( *displayedIref ) )
++    bool placedStoredIref = false;
++
++    if( storedIref != aGraphic.props.end() && displayedIref && OrcadDisplayPropVisible( *displayedIref )
++        && !storedIref->second.empty() )
++    {
+         placeGraphicDisplayText( aGraphic, *displayedIref, storedIref->second, aScreen );
++        placedStoredIref = true;
++    }
++
++    if( SCH_GLOBALLABEL* global = dynamic_cast<SCH_GLOBALLABEL*>( aLabel ) )
++    {
++        if( SCH_FIELD* refs = global->GetField( FIELD_T::INTERSHEET_REFS ) )
++            refs->SetVisible( !placedStoredIref );
++    }
++
++    // Preserve any additional visible display properties attached to the OrCAD connector.
++    for( const ORCAD_DISPLAY_PROP& dp : aGraphic.displayProps )
++    {
++        if( !OrcadDisplayPropVisible( dp ) || OrcadIEquals( dp.name, "Name" )
++            || OrcadIEquals( dp.name, "IREF" ) )
++        {
++            continue;
++        }
++
++        auto propIt = aGraphic.props.find( dp.name );
++
++        if( propIt != aGraphic.props.end() && !propIt->second.empty() )
++            placeGraphicDisplayText( aGraphic, dp, propIt->second, aScreen );
++    }
+ 
+     appendPageItem( aScreen, aLabel );
+     rememberInterfaceLabelSource( aScreen, aLabel, aSourceWires );
 diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
 index 385aa340..450fa4a9 100644
 --- a/engine/kicad/kicad/CMakeLists.txt
@@ -3294,10 +3503,10 @@ index 00000000..5d03160a
 +}  // namespace lixteen::wb
 diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.mm b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
 new file mode 100644
-index 00000000..a134e648
+index 00000000..750eabd1
 --- /dev/null
 +++ b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,260 @@
 +#include "kicad_wb/lixteen_macos_embed.h"
 +
 +#ifdef __WXOSX__
@@ -3309,7 +3518,6 @@ index 00000000..a134e648
 +
 +#include <algorithm>
 +#include <cmath>
-+#include <cstdio>
 +
 +namespace lixteen::wb
 +{
@@ -3524,18 +3732,6 @@ index 00000000..a134e648
 +            }
 +        }
 +        [childWin displayIfNeeded];
-+        if (!wasVisibleOnScreen || wasContentHidden)
-+        {
-+            const NSRect cvf = contentView ? [contentView frame] : NSZeroRect;
-+            std::fprintf(stderr,
-+                         "[lixteen-mac-view] cvHidden=%d->%d sameView=%d cvFrame=%.0f,%.0f,%.0fx%.0f subviews=%lu\n",
-+                         wasContentHidden ? 1 : 0,
-+                         (contentView && [contentView isHidden]) ? 1 : 0,
-+                         (wxView == contentView) ? 1 : 0,
-+                         cvf.origin.x, cvf.origin.y, cvf.size.width, cvf.size.height,
-+                         static_cast<unsigned long>(contentView ? [[contentView subviews] count] : 0));
-+            std::fflush(stderr);
-+        }
 +        // Synchronously notify wxFrame / wxAuiManager of the new client size before caller runs
 +        // GetAuiManager().Update() and ResizeGal() so the canvas gets its real non-zero size immediately.
 +        wxSizeEvent szEvt(wxSize(static_cast<int>(screenRect.size.width),
@@ -4037,7 +4233,7 @@ index f7d446a6..c3591f90 100644
      m_mcpIpcServer.Stop();
  }
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index 3a8830b8..13d873bb 100644
+index 3a8830b8..234bf9fd 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 @@ -4,6 +4,7 @@
@@ -4127,7 +4323,7 @@ index 3a8830b8..13d873bb 100644
      const bool   rectChanged = (m_player->GetRect() != newBounds);
      if (rectChanged)
      {
-@@ -416,15 +445,62 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+@@ -416,15 +445,50 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
              m_playerAuiSyncedWhileShown = false;
          }
      }
@@ -4154,18 +4350,6 @@ index 3a8830b8..13d873bb 100644
 +                {
 +                    canvas->Show(true);
 +                }
-+                const wxSize fcsz = m_player->GetClientSize();
-+                const wxSize csz  = canvas->GetClientSize();
-+                std::fprintf(stderr,
-+                             "[lixteen-mac-embed] frame=%d fClient=%dx%d canvas=%dx%d shown=%d/%d backend=%d galInit=%d galVis=%d\n",
-+                             static_cast<int>(m_frameType),
-+                             fcsz.x, fcsz.y, csz.x, csz.y,
-+                             m_player->IsShownOnScreen() ? 1 : 0,
-+                             canvas->IsShownOnScreen() ? 1 : 0,
-+                             static_cast<int>(canvas->GetBackend()),
-+                             (canvas->GetGAL() && canvas->GetGAL()->IsInitialized()) ? 1 : 0,
-+                             (canvas->GetGAL() && canvas->GetGAL()->IsVisible()) ? 1 : 0);
-+                std::fflush(stderr);
 +#endif
 +                if (canvas->GetGAL() && canvas->GetGAL()->IsInitialized())
 +                {
@@ -4193,7 +4377,7 @@ index 3a8830b8..13d873bb 100644
              }
          }
          m_playerAuiSyncedWhileShown = true;
-@@ -440,6 +516,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
+@@ -440,6 +504,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
      aEvent.Skip();
  }
  
@@ -4211,7 +4395,7 @@ index 3a8830b8..13d873bb 100644
  void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
  {
      if (m_splitBorrowed)
-@@ -457,11 +544,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+@@ -457,11 +532,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
                  return;
              }
  
@@ -4227,7 +4411,7 @@ index 3a8830b8..13d873bb 100644
  
              if (EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>(m_player))
              {
-@@ -487,10 +578,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+@@ -487,10 +566,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
          }
          else
          {
@@ -4242,7 +4426,7 @@ index 3a8830b8..13d873bb 100644
          }
      }
  
-@@ -687,6 +782,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
+@@ -687,6 +770,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
      m_appClosing                  = true;
      m_suppressAutoActivateOnClose = true;
  
@@ -4262,7 +4446,7 @@ index 3a8830b8..13d873bb 100644
      LixteenRegisterBottomLoadStatusSink({});
      if (m_loadStatusClearTimer)
      {
-@@ -1535,28 +1643,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -1535,28 +1631,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
          m_managerFrame->Bind(wxEVT_ICONIZE, [this, aliveWeak](wxIconizeEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
@@ -4376,7 +4560,7 @@ index 3a8830b8..13d873bb 100644
          m_managerFrame->Bind(wxEVT_ACTIVATE, [this, aliveWeak](wxActivateEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
-@@ -1630,7 +1809,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1630,7 +1797,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
      aPlayer->Show(false);
      aPlayer->SetSizeHints(120, 120, -1, -1);
  
@@ -4385,7 +4569,7 @@ index 3a8830b8..13d873bb 100644
      if (wxMenuBar* oldMenu = aPlayer->GetMenuBar())
      {
          aPlayer->SetMenuBar(nullptr);
-@@ -1659,6 +1838,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1659,6 +1826,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
          ::SetWindowPos(hwnd, nullptr, 0, 0, initW, initH,
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
      }
@@ -4396,7 +4580,7 @@ index 3a8830b8..13d873bb 100644
  #else
      aPlayer->Reparent(tab);
      aPlayer->SetSize(0, 0, initW, initH);
-@@ -1748,6 +1931,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1748,6 +1919,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -4420,7 +4604,7 @@ index 3a8830b8..13d873bb 100644
      if (!m_notebook)
      {
          return;
-@@ -1776,7 +1976,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
+@@ -1776,7 +1964,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
                  m_notebook->SetPageText(static_cast<size_t>(idx), newLabel);
              }
              syncPlayerChromeIfNeeded(aPlayer);
@@ -4432,7 +4616,7 @@ index 3a8830b8..13d873bb 100644
          }
          tab->Show(false);
          // StripNotebookBordersAndSyncTheme + SyncPlayerBounds keep the newly embedded tab ready;
-@@ -1927,6 +2131,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
+@@ -1927,6 +2119,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
              ::ShowWindow(hwnd, SW_HIDE);
          }
      }
@@ -4441,7 +4625,7 @@ index 3a8830b8..13d873bb 100644
  #endif
  
      if (tab)
-@@ -2066,9 +2272,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
+@@ -2066,9 +2260,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
          {
              if (KIWAY_PLAYER* inactivePlayer = inactiveTab->GetPlayer())
              {
@@ -4460,7 +4644,7 @@ index 3a8830b8..13d873bb 100644
                  }
              }
          }
-@@ -2232,9 +2445,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2232,9 +2433,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      if (KIWAY_PLAYER* inactivePl = inactiveTab->GetPlayer())
                      {
@@ -4479,7 +4663,7 @@ index 3a8830b8..13d873bb 100644
                          }
                      }
                  }
-@@ -2342,6 +2562,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2342,6 +2550,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      m_managerFrame->GetProjectTreePane()->HighlightActiveFile(
                          aPlayer->GetActiveViewFileName());
                  }
@@ -4493,7 +4677,7 @@ index 3a8830b8..13d873bb 100644
                  if (!aPlayer->IsShown())
                  {
                      aPlayer->Show(true);
-@@ -2351,6 +2578,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2351,6 +2566,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      editorTab->Show(true);
                  }
                  editorTab->SyncPlayerBounds(false);
@@ -4501,7 +4685,7 @@ index 3a8830b8..13d873bb 100644
                  syncPlayerChromeIfNeeded(aPlayer);
                  flushPlayerThemeIfNeeded(aPlayer);
                  focusCanvas = aPlayer->GetToolCanvas();
-@@ -2433,6 +2661,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2433,6 +2649,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      ::InvalidateRect(galHwnd, nullptr, FALSE);
                  }
@@ -4511,7 +4695,7 @@ index 3a8830b8..13d873bb 100644
  #else
                  galCanvas->Refresh();
  #endif
-@@ -2590,7 +2821,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
+@@ -2590,7 +2809,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
          m_floatingLoadPill = pill;
      }
  
