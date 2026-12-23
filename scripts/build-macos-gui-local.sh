@@ -1,0 +1,336 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
+  echo "[ERROR] This script must be run on an Apple Silicon (arm64) Mac."
+  exit 1
+fi
+
+export PATH="/opt/homebrew/bin:/opt/homebrew/sbin:${PATH}"
+if ! command -v brew >/dev/null 2>&1; then
+  echo "[ERROR] Homebrew not found in PATH (/opt/homebrew/bin/brew). Please install Homebrew first."
+  exit 1
+fi
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${REPO_ROOT}"
+
+echo "=== [1/7] Installing / Verifying Homebrew Dependencies ==="
+export HOMEBREW_NO_AUTO_UPDATE=1
+export HOMEBREW_NO_INSTALL_CLEANUP=1
+brew install \
+  cmake ninja ccache pkg-config swig gettext \
+  boost cairo pixman harfbuzz fontconfig freetype \
+  glm opencascade icu4c libgit2 nng protobuf zstd \
+  libngspice python@3.11 unixodbc glew wxwidgets
+
+echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public + macOS Retina/S-expr Patch ==="
+if [ ! -d "${REPO_ROOT}/Lixteen_Eda_Public/.git" ]; then
+  git clone --depth 1 https://github.com/lsl116-lsl/Lixteen_Eda_Public.git "${REPO_ROOT}/Lixteen_Eda_Public"
+else
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" reset --hard HEAD
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" clean -fd
+fi
+git -C "${REPO_ROOT}/Lixteen_Eda_Public" apply "${REPO_ROOT}/patches/0001-posix-macos-colab-core.patch"
+git -C "${REPO_ROOT}/Lixteen_Eda_Public" status --short
+
+echo "=== [3/7] Configuring KiCad 10.0.6 + Lixteen Workbench (macOS arm64) ==="
+ccache -M 6G
+ccache -z
+
+BREW_PREFIX="$(brew --prefix)"
+PY_PREFIX="$(brew --prefix python@3.11)"
+PY_FW="${PY_PREFIX}/Frameworks/Python.framework"
+PY_VER="3.11"
+PY_EXE="${PY_FW}/Versions/${PY_VER}/bin/python${PY_VER}"
+if [ ! -x "${PY_EXE}" ]; then
+  PY_EXE="${PY_PREFIX}/bin/python${PY_VER}"
+fi
+PY_INC="${PY_FW}/Versions/${PY_VER}/include/python${PY_VER}"
+PY_LIB="${PY_FW}/Versions/${PY_VER}/Python"
+if [ ! -f "${PY_LIB}" ]; then
+  PY_LIB="${PY_FW}/Versions/${PY_VER}/lib/libpython${PY_VER}.dylib"
+fi
+test -x "${PY_EXE}" && test -d "${PY_INC}" && test -f "${PY_LIB}"
+
+NGSPICE_PREFIX="$(brew --prefix libngspice)"
+OCC_PREFIX="$(brew --prefix opencascade)"
+GETTEXT_PREFIX="$(brew --prefix gettext)"
+ICU_PREFIX="$(brew --prefix icu4c)"
+WX_PREFIX="$(brew --prefix wxwidgets)"
+
+export PATH="${GETTEXT_PREFIX}/bin:${PY_FW}/Versions/${PY_VER}/bin:${BREW_PREFIX}/bin:${PATH}"
+export PKG_CONFIG_PATH="${NGSPICE_PREFIX}/lib/pkgconfig:${ICU_PREFIX}/lib/pkgconfig:${BREW_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+
+PREFIX_PATHS="${BREW_PREFIX};${OCC_PREFIX};${NGSPICE_PREFIX};${GETTEXT_PREFIX};${ICU_PREFIX};${WX_PREFIX};$(brew --prefix protobuf);$(brew --prefix abseil);$(brew --prefix unixodbc)"
+
+cmake -S "${REPO_ROOT}/Lixteen_Eda_Public/engine/kicad" \
+      -B "${REPO_ROOT}/build-gui" \
+      -G Ninja \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_INSTALL_PREFIX="${REPO_ROOT}/install-gui" \
+      -DCMAKE_OSX_ARCHITECTURES=arm64 \
+      -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+      -DCMAKE_PREFIX_PATH="${PREFIX_PATHS}" \
+      -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+      -DPYTHON_FRAMEWORK="${PY_FW}" \
+      -DPYTHON_EXECUTABLE="${PY_EXE}" \
+      -DPYTHON_INCLUDE_DIR="${PY_INC}" \
+      -DPYTHON_LIBRARY="${PY_LIB}" \
+      -DNGSPICE_ROOT_DIR="${NGSPICE_PREFIX}" \
+      -DNGSPICE_LIBRARY="${NGSPICE_PREFIX}/lib/libngspice.0.dylib" \
+      -DNGSPICE_LIB_NAME="ngspice" \
+      -DOCC_INCLUDE_DIR="${OCC_PREFIX}/include/opencascade" \
+      -DOCC_LIBRARY_DIR="${OCC_PREFIX}/lib" \
+      -DwxWidgets_CONFIG_EXECUTABLE="${WX_PREFIX}/bin/wx-config" \
+      -DKICAD_BUILD_QA_TESTS=OFF \
+      -DKICAD_INSTALL_DEMOS=OFF \
+      -DKICAD_SCRIPTING_WXPYTHON=OFF \
+      -DKICAD_USE_SENTRY=OFF \
+      -DKICAD_UPDATE_CHECK=OFF \
+      -DKICAD_IPC_API=OFF \
+      -DKICAD_BUILD_I18N=ON \
+      -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=OFF \
+      -DKICAD_OSX_CODESIGN=OFF
+
+echo "=== [4/7] Building & Installing (using $(sysctl -n hw.ncpu) CPU cores) ==="
+NCPU="$(sysctl -n hw.ncpu)"
+cmake --build "${REPO_ROOT}/build-gui" --parallel "${NCPU}"
+ccache -s
+
+rm -rf "${REPO_ROOT}/install-gui"
+sed -i '' '/signing\/cmake_install.cmake/d' "${REPO_ROOT}/build-gui/cmake_install.cmake"
+cmake --install "${REPO_ROOT}/build-gui" --prefix "${REPO_ROOT}/install-gui"
+
+echo "=== [5/7] Branding, Relocating ALL Dylibs & Ad-Hoc Codesigning ==="
+INSTALL_DIR="${REPO_ROOT}/install-gui"
+APP_DIR="${INSTALL_DIR}/Lixteen-EDA.app"
+if [ -d "${INSTALL_DIR}/KiCad.app" ]; then
+  mv "${INSTALL_DIR}/KiCad.app" "${APP_DIR}"
+fi
+test -d "${APP_DIR}"
+
+if [ -d "${APP_DIR}/Contents/PlugIns/sim" ]; then
+  find "${APP_DIR}/Contents/PlugIns/sim" -mindepth 1 -maxdepth 1 \
+    ! -name "ngspice" ! -name "*.cm" ! -name "libngspice*.dylib" \
+    -exec rm -rf {} + || true
+fi
+find "${APP_DIR}" -type l ! -exec test -e {} \; -print -delete || true
+rm -rf "${APP_DIR}/Contents/MacOS/Python" "${APP_DIR}/Contents/Applications/"*.app/Contents/MacOS/Python || true
+if [ -d "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11" ]; then
+  rm -rf "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/Current"
+  ln -s "3.11" "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/Current"
+fi
+
+for tool in lixteen-mcp-server lixteen-compute-cli; do
+  if [ -f "${REPO_ROOT}/build-gui/lixteen/${tool}" ]; then
+    cp -f "${REPO_ROOT}/build-gui/lixteen/${tool}" "${APP_DIR}/Contents/MacOS/${tool}"
+    chmod +x "${APP_DIR}/Contents/MacOS/${tool}"
+  fi
+done
+cp -f "${REPO_ROOT}/macos/bridge_client.py" "${APP_DIR}/Contents/SharedSupport/bridge_client.py"
+cp -f "${REPO_ROOT}/colab/Lixteen_EDA_Colab_Backend.ipynb" "${APP_DIR}/Contents/SharedSupport/Lixteen_EDA_Colab_Backend.ipynb"
+if [ -d "${REPO_ROOT}/Lixteen_Eda_Public/assets/fonts" ]; then
+  mkdir -p "${APP_DIR}/Contents/SharedSupport/fonts"
+  cp -R "${REPO_ROOT}/Lixteen_Eda_Public/assets/fonts/"* "${APP_DIR}/Contents/SharedSupport/fonts/"
+fi
+
+/usr/libexec/PlistBuddy -c "Set :CFBundleName Lixteen EDA" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Lixteen EDA" "${APP_DIR}/Contents/Info.plist" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Lixteen EDA" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.lixteen.eda" "${APP_DIR}/Contents/Info.plist" || true
+
+if [ -f "${REPO_ROOT}/Lixteen_Eda_Public/assets/icons/lixteen_app.ico" ]; then
+  rm -rf "${REPO_ROOT}/tmp_icon.iconset" "${REPO_ROOT}/tmp_icon_base.png"
+  mkdir -p "${REPO_ROOT}/tmp_icon.iconset"
+  if sips -s format png "${REPO_ROOT}/Lixteen_Eda_Public/assets/icons/lixteen_app.ico" --out "${REPO_ROOT}/tmp_icon_base.png" >/dev/null 2>&1; then
+    for sz in 16 32 128 256 512; do
+      sips -z $sz $sz "${REPO_ROOT}/tmp_icon_base.png" --out "${REPO_ROOT}/tmp_icon.iconset/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+      sz2=$((sz * 2))
+      sips -z $sz2 $sz2 "${REPO_ROOT}/tmp_icon_base.png" --out "${REPO_ROOT}/tmp_icon.iconset/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+    done
+    iconutil -c icns "${REPO_ROOT}/tmp_icon.iconset" -o "${APP_DIR}/Contents/Resources/kicad.icns" 2>/dev/null || true
+  fi
+fi
+
+NGSPICE_LIB="${NGSPICE_PREFIX}/lib/libngspice.0.dylib"
+if [ -f "${NGSPICE_LIB}" ] && [ ! -f "${APP_DIR}/Contents/Frameworks/libngspice.0.dylib" ]; then
+  cp -fL "${NGSPICE_LIB}" "${APP_DIR}/Contents/Frameworks/libngspice.0.dylib"
+  chmod 755 "${APP_DIR}/Contents/Frameworks/libngspice.0.dylib"
+fi
+mkdir -p "${APP_DIR}/Contents/MacOS/lib"
+ln -sf "../../Frameworks/libngspice.0.dylib" "${APP_DIR}/Contents/MacOS/lib/libngspice.0.dylib"
+
+python3 - "${APP_DIR}" <<'PY'
+import os, shutil, subprocess, sys
+from pathlib import Path
+
+app_dir = Path(sys.argv[1]).resolve()
+fw_dir = app_dir / "Contents" / "Frameworks"
+fw_dir.mkdir(parents=True, exist_ok=True)
+
+def is_macho(p: Path) -> bool:
+    if p.is_symlink() or not p.is_file() or p.suffix in (".o", ".a"):
+        return False
+    try:
+        with open(p, "rb") as f:
+            magic = f.read(4)
+        return magic in (b"\xcf\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca")
+    except Exception:
+        return False
+
+def get_deps(p: Path):
+    out = subprocess.check_output(["otool", "-L", str(p)], text=True)
+    return [line.strip().split(" ")[0] for line in out.splitlines()[1:] if line.strip()]
+
+def get_rpaths(p: Path):
+    out = subprocess.check_output(["otool", "-l", str(p)], text=True)
+    rpaths, lines = [], out.splitlines()
+    for i, line in enumerate(lines):
+        if "cmd LC_RPATH" in line:
+            for j in range(i + 1, min(i + 6, len(lines))):
+                s = lines[j].strip()
+                if s.startswith("path "):
+                    rpaths.append(s[5:].split(" (offset")[0].strip())
+                    break
+    return rpaths
+
+def find_all_macho():
+    res = []
+    for root, _, files in os.walk(app_dir):
+        for fn in files:
+            p = Path(root) / fn
+            if is_macho(p):
+                res.append(p)
+    return res
+
+hb_index = {}
+for root_dir in [Path("/opt/homebrew/lib"), Path("/opt/homebrew/opt")]:
+    if root_dir.exists():
+        for p in root_dir.glob("*.dylib"):
+            hb_index.setdefault(p.name, p.resolve())
+        if root_dir.name == "opt":
+            for p in root_dir.glob("*/lib/*.dylib"):
+                hb_index.setdefault(p.name, p.resolve())
+
+copied_count = 0
+for _round in range(15):
+    added = 0
+    for m in find_all_macho():
+        for dep in get_deps(m):
+            if "Python.framework" in dep or dep.startswith("/System/") or dep.startswith("/usr/lib/"):
+                continue
+            base = Path(dep).name
+            if not base.endswith(".dylib"):
+                continue
+            dst = fw_dir / base
+            if dst.exists():
+                continue
+            src = None
+            if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/"):
+                cand = Path(dep)
+                if cand.exists():
+                    src = cand.resolve()
+            elif dep.startswith("@loader_path/"):
+                rel_cand = m.parent / dep[len("@loader_path/"):]
+                if not rel_cand.exists() and base in hb_index:
+                    src = hb_index[base]
+            elif dep.startswith("@rpath/"):
+                if base in hb_index:
+                    src = hb_index[base]
+            if src is not None and src.exists():
+                shutil.copy2(src, dst)
+                os.chmod(dst, 0o755)
+                added += 1
+                copied_count += 1
+    if added == 0:
+        break
+
+all_machos = find_all_macho()
+print(f"[INFO] Relocating {len(all_machos)} Mach-O files (copied {copied_count} Homebrew dylibs)...")
+for m in all_machos:
+    os.chmod(m, 0o755)
+    deps, rpaths = get_deps(m), get_rpaths(m)
+    rel_fw = os.path.relpath(fw_dir, m.parent)
+    desired_rpath = "@loader_path" if rel_fw == "." else f"@loader_path/{rel_fw}"
+    py_rpath = f"{desired_rpath}/Python.framework" if rel_fw != "." else "@loader_path/Python.framework"
+    for rp in rpaths:
+        if rp.startswith("/opt/homebrew") or rp.startswith("/usr/local") or rp.startswith("/Users/"):
+            subprocess.run(["install_name_tool", "-delete_rpath", rp, str(m)], check=False)
+    if desired_rpath not in rpaths:
+        subprocess.run(["install_name_tool", "-add_rpath", desired_rpath, str(m)], check=False)
+    if py_rpath not in rpaths and "Python.framework" not in str(m):
+        subprocess.run(["install_name_tool", "-add_rpath", py_rpath, str(m)], check=False)
+    if m.suffix in (".dylib", ".so", ".kiface"):
+        subprocess.run(["install_name_tool", "-id", f"@rpath/{m.name}", str(m)], check=False)
+    elif m.name == "Python" and "Python.framework" in str(m):
+        idx = str(m).find("Python.framework")
+        subprocess.run(["install_name_tool", "-id", f"@rpath/{str(m)[idx:]}", str(m)], check=False)
+    changes = []
+    for dep in deps:
+        if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("/Users/"):
+            new_dep = ("@rpath/" + dep[dep.find("Python.framework"):]) if "Python.framework" in dep else f"@rpath/{Path(dep).name}"
+            if dep != new_dep:
+                changes.extend(["-change", dep, new_dep])
+    if changes:
+        subprocess.run(["install_name_tool", *changes, str(m)], check=True)
+
+bad = []
+for m in all_machos:
+    for dep in get_deps(m):
+        if "/opt/homebrew/" in dep or "/usr/local/" in dep or "/Users/" in dep:
+            bad.append((str(m.relative_to(app_dir)), dep))
+    for rp in get_rpaths(m):
+        if "/opt/homebrew" in rp or "/usr/local" in rp or "/Users/" in rp:
+            bad.append((str(m.relative_to(app_dir)), f"RPATH:{rp}"))
+if bad:
+    print("[FAIL] Remaining absolute paths:", bad[:20])
+    sys.exit(1)
+print("[OK] Verified ZERO external Homebrew/user paths across all Mach-O files.")
+PY
+
+find "${APP_DIR}/Contents/Frameworks" "${APP_DIR}/Contents/PlugIns" -type f \( -name "*.dylib" -o -name "*.so" -o -name "*.kiface" -o -name "*.cm" \) -exec codesign --force --sign - {} \;
+if [ -d "${APP_DIR}/Contents/Frameworks/Python.framework" ]; then
+  [ -f "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11/Python" ] && \
+    codesign --force --sign - "${APP_DIR}/Contents/Frameworks/Python.framework/Versions/3.11/Python"
+  codesign --force --deep --sign - "${APP_DIR}/Contents/Frameworks/Python.framework" || true
+fi
+for subapp in "${APP_DIR}/Contents/Applications/"*.app; do
+  if [ -d "${subapp}" ]; then
+    for subbin in "${subapp}/Contents/MacOS/"*; do
+      [ -f "${subbin}" ] && [ ! -L "${subbin}" ] && codesign --force --sign - "${subbin}"
+    done
+    codesign --force --sign - "${subapp}"
+  fi
+done
+for bin in "${APP_DIR}/Contents/MacOS/"*; do
+  [ -f "${bin}" ] && [ ! -L "${bin}" ] && codesign --force --sign - "${bin}"
+done
+codesign --force --sign - "${APP_DIR}"
+codesign --verify --verbose=2 "${APP_DIR}"
+
+echo "=== [6/7] Smoke Testing Lixteen-EDA.app ==="
+"${APP_DIR}/Contents/MacOS/kicad-cli" --version
+LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "${APP_DIR}/Contents/MacOS/lixteen-mcp-server" --self-test
+
+echo "=== [7/7] Packaging DMG & Installing to /Applications/Lixteen-EDA.app ==="
+DMG_STAGE="${REPO_ROOT}/dmg-stage"
+DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.22-macOS-arm64.dmg"
+rm -rf "${DMG_STAGE}" "${DMG_OUT}"
+mkdir -p "${DMG_STAGE}"
+ditto "${APP_DIR}" "${DMG_STAGE}/Lixteen-EDA.app"
+ln -s /Applications "${DMG_STAGE}/Applications"
+hdiutil create -volname "Lixteen EDA" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
+shasum -a 256 "${DMG_OUT}" > "${DMG_OUT}.sha256"
+
+rm -rf "/Applications/Lixteen-EDA.app"
+ditto "${APP_DIR}" "/Applications/Lixteen-EDA.app"
+xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
+
+echo ""
+echo "================================================================"
+echo "[DONE] Installed: /Applications/Lixteen-EDA.app"
+echo "[DONE] DMG built: ${DMG_OUT}"
+echo "Run: open /Applications/Lixteen-EDA.app"
+echo "================================================================"
