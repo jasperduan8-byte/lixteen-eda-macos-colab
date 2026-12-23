@@ -245,7 +245,7 @@ index bf33420b..d6d3395b 100644
  
  private:
 diff --git a/engine/kicad/common/lixteen_ui_fonts.cpp b/engine/kicad/common/lixteen_ui_fonts.cpp
-index 02f6ae5f..68725c9f 100644
+index 02f6ae5f..a4ed6b0a 100644
 --- a/engine/kicad/common/lixteen_ui_fonts.cpp
 +++ b/engine/kicad/common/lixteen_ui_fonts.cpp
 @@ -6,10 +6,12 @@
@@ -348,7 +348,15 @@ index 02f6ae5f..68725c9f 100644
  }
  
  wxFont LixteenMakeRoleFont( LIXTEEN_FONT_ROLE aRole, wxFontWeight aWeightOverride )
-@@ -671,6 +716,10 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+@@ -665,12 +710,18 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+     if( !aRoot )
+         return;
+ 
++#ifndef __WXOSX__
+     wxWindowUpdateLocker freezeGuard( aRoot );
++#endif
+ 
+     const double   basePt    = LixteenGetUiBaseFontPt();
      const wxString face      = LixteenGetUiFontFaceName();
      const wxString medFace   = LixteenGetUiMediumFontFaceName();
      const bool     hasNativeMedium = g_roundedMediumLoaded.load( std::memory_order_acquire );
@@ -359,7 +367,7 @@ index 02f6ae5f..68725c9f 100644
  
      auto walk = [&]( wxWindow* aWin, auto& self ) -> void
      {
-@@ -703,17 +752,18 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+@@ -703,17 +754,18 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
                  !curFace.IsEmpty() &&
                  ( ( !face.IsEmpty() && curFace.CmpNoCase( face ) == 0 ) ||
                    ( !medFace.IsEmpty() && curFace.CmpNoCase( medFace ) == 0 ) );
@@ -381,7 +389,7 @@ index 02f6ae5f..68725c9f 100644
              }
              else if( wxDynamicCast( aWin, wxButton ) ||
                       wxDynamicCast( aWin, wxChoice ) ||
-@@ -744,26 +794,26 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
+@@ -744,26 +796,26 @@ void LixteenApplyUiFontToWindowTree( wxWindow* aRoot )
                  {
                      deltaPt = LixteenGetFontRoleDeltaPt( LIXTEEN_FONT_ROLE::BODY_SECONDARY );
                  }
@@ -416,6 +424,133 @@ index 02f6ae5f..68725c9f 100644
              }
  
              if( std::abs( deltaPt - ( -0.5 ) ) >= 0.01 )
+diff --git a/engine/kicad/common/widgets/wx_infobar.cpp b/engine/kicad/common/widgets/wx_infobar.cpp
+index c5e63617..8da7368f 100644
+--- a/engine/kicad/common/widgets/wx_infobar.cpp
++++ b/engine/kicad/common/widgets/wx_infobar.cpp
+@@ -307,7 +307,7 @@ void ApplySequoiaStyleToInfoBar( WX_INFOBAR* aBar, int aFlags )
+     {
+         for( wxWindow* child : aWin->GetChildren() )
+         {
+-            if( !child )
++            if( !child || ( child->GetId() == wxID_CLOSE && !child->IsShown() ) )
+                 continue;
+             if( auto* stTxt = dynamic_cast<wxStaticText*>( child ) )
+             {
+@@ -430,6 +430,13 @@ WX_INFOBAR::WX_INFOBAR( wxWindow* aParent, wxAuiManager* aMgr, wxWindowID aWinid
+     SetShowHideEffects( wxSHOW_EFFECT_NONE, wxSHOW_EFFECT_NONE );
+ #endif
+ 
++#if wxCHECK_VERSION( 3, 3, 0 )
++    // wxWidgets 3.3+ keeps a private m_button (wxID_CLOSE) accessed by UpdateCloseButtonBackground()
++    // during SetBackgroundColour() and wxEVT_SYS_COLOUR_CHANGED. Detach & hide it instead of
++    // deleting it out from under wxInfoBarGeneric (which causes a use-after-free SIGSEGV).
++    ShowCloseButton( ShowButton::No );
++#endif
++
+     // Forcefully remove all existing buttons added by the wx constructors.
+     // The default close button doesn't work with the AUI manager update scheme, so this
+     // ensures any close button displayed is ours.
+@@ -573,20 +580,21 @@ void WX_INFOBAR::onSize( wxSizeEvent& aEvent )
+     // wx3.3 moved the sizer we previously wanted deeper into sizers...
+     // do we actually still need this for wx3.3?
+     #if wxCHECK_VERSION( 3, 3, 0 )
+-    wxSizerItem* outerSizer = sizer->GetItem( (size_t) 0 );
++    wxSizerItem* outerSizer = sizer->GetItemCount() > 0 ? sizer->GetItem( (size_t) 0 ) : nullptr;
+     wxSizerItem* textSizer = nullptr;
+ 
+-    if (outerSizer->IsSizer())
++    if( outerSizer && outerSizer->IsSizer() )
+     {
+         wxBoxSizer* innerSizer1 = dynamic_cast<wxBoxSizer*>( outerSizer->GetSizer() );
+-        wxBoxSizer* innerSizer2 =
+-                dynamic_cast<wxBoxSizer*>( innerSizer1->GetItem((size_t)0)->GetSizer() );
++        wxBoxSizer* innerSizer2 = ( innerSizer1 && innerSizer1->GetItemCount() > 0 )
++                ? dynamic_cast<wxBoxSizer*>( innerSizer1->GetItem( (size_t) 0 )->GetSizer() )
++                : nullptr;
+ 
+-        if( innerSizer2 )
++        if( innerSizer2 && innerSizer2->GetItemCount() > 1 )
+             textSizer = innerSizer2->GetItem( 1 );
+     }
+     #else
+-    wxSizerItem* textSizer = sizer->GetItem( 1 );
++    wxSizerItem* textSizer = sizer->GetItemCount() > 1 ? sizer->GetItem( 1 ) : nullptr;
+     #endif
+ 
+     if( textSizer )
+@@ -621,9 +629,8 @@ void WX_INFOBAR::onSize( wxSizeEvent& aEvent )
+             textCtrl->Wrap( -1 );
+             wxString wrapped_text = textCtrl->GetLabel();
+             int line_count = wrapped_text.Freq( '\n' ) + 1;
+-            int txt_h, txt_v;
+-            wxWindowDC dc( textCtrl );
+-            dc.GetTextExtent( wxT( "Xp" ), &txt_h, &txt_v );
++            int txt_h = 0, txt_v = 0;
++            textCtrl->GetTextExtent( wxT( "Xp" ), &txt_h, &txt_v );
+ 
+             int      height  = txt_v * line_count;
+             int      margins = std::max( txt_v - 1, FromDIP( 14 ) );
+@@ -727,22 +734,36 @@ void WX_INFOBAR::RemoveAllButtons()
+ {
+     wxSizer* sizer = GetSizer();
+ 
+-    if( sizer->GetItemCount() == 0 )
++    if( !sizer || sizer->GetItemCount() == 0 )
+         return;
+ 
+-    // The last item is already the spacer
+-    if( sizer->GetItem( sizer->GetItemCount() - 1 )->IsSpacer() )
++    // The last item is already the spacer (wx3.2) or inner defaultControlSizer (wx3.3+)
++    wxSizerItem* lastItem = sizer->GetItem( sizer->GetItemCount() - 1 );
++    if( !lastItem || lastItem->IsSpacer() || lastItem->IsSizer() )
+         return;
+ 
+     for( int i = sizer->GetItemCount() - 1; i >= 0; i-- )
+     {
+         wxSizerItem* sItem = sizer->GetItem( i );
+ 
+-        // The spacer is the end of the custom buttons
+-        if( sItem->IsSpacer() )
++        // The spacer (wx3.2) or nested defaultControlSizer (wx3.3+) is the end of custom buttons
++        if( !sItem || sItem->IsSpacer() || sItem->IsSizer() )
+             break;
+ 
+-        delete sItem->GetWindow();
++        wxWindow* win = sItem->GetWindow();
++        if( !win )
++            continue;
++
++        // Never destroy wxInfoBarGeneric's internal wxID_CLOSE button (m_button);
++        // wx3.3+ dereferences it in UpdateCloseButtonBackground() on theme/scale changes.
++        if( win->GetId() == wxID_CLOSE )
++        {
++            sizer->Detach( win );
++            win->Hide();
++            continue;
++        }
++
++        delete win;
+     }
+ }
+ 
+@@ -763,12 +784,12 @@ wxBitmapButton* WX_INFOBAR::GetCloseButton() const
+     if( sizer->GetItemCount() == 0 )
+         return nullptr;
+ 
+-    if( sizer->GetItem( sizer->GetItemCount() - 1 )->IsSpacer() )
+-        return nullptr;
+-
+     wxSizerItem* item = sizer->GetItem( sizer->GetItemCount() - 1 );
+ 
+-    if( item && item->GetWindow() && item->GetWindow()->GetId() == ID_CLOSE_INFOBAR )
++    if( !item || item->IsSpacer() || item->IsSizer() )
++        return nullptr;
++
++    if( item->GetWindow() && item->GetWindow()->GetId() == ID_CLOSE_INFOBAR )
+         return static_cast<wxBitmapButton*>( item->GetWindow() );
+ 
+     return nullptr;
 diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
 index 385aa340..450fa4a9 100644
 --- a/engine/kicad/kicad/CMakeLists.txt
@@ -469,7 +604,7 @@ index 8a343a12..ff0500ac 100644
  #endif
  
 diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
-index 4258122d..b0d6bfd0 100644
+index 4258122d..e389c626 100644
 --- a/src/lixteen/CMakeLists.txt
 +++ b/src/lixteen/CMakeLists.txt
 @@ -151,35 +151,68 @@ if(_lixteen_standalone)
@@ -574,7 +709,17 @@ index 4258122d..b0d6bfd0 100644
  endif()
  
  if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
-@@ -362,6 +399,27 @@ else()
+@@ -336,6 +373,9 @@ if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixt
+                     "${CMAKE_BINARY_DIR}/kicad/WebView2Loader.dll"
+             )
+         endif()
++    elseif(APPLE)
++        target_sources(lixteen_kicad_wb PRIVATE kicad_wb/lixteen_macos_embed.mm)
++        target_link_libraries(lixteen_kicad_wb PRIVATE "-framework Cocoa")
+     endif()
+ endif()
+ 
+@@ -362,6 +402,27 @@ else()
      target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
  endif()
  target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
@@ -2322,6 +2467,37 @@ index 00000000..b853cee2
 +    std::cerr << "Unknown command: " << cmd << "\n";
 +    return 2;
 +}
+diff --git a/src/lixteen/kicad_wb/inspectors/field_page_inspector_panels.cpp b/src/lixteen/kicad_wb/inspectors/field_page_inspector_panels.cpp
+index bba44d7e..c1b04580 100644
+--- a/src/lixteen/kicad_wb/inspectors/field_page_inspector_panels.cpp
++++ b/src/lixteen/kicad_wb/inspectors/field_page_inspector_panels.cpp
+@@ -97,7 +97,7 @@ private:
+         const wxFont valF = LixteenMakeUiFont(wxFONTWEIGHT_BOLD, +0.0);
+         const wxFont subF = LixteenMakeUiFont(wxFONTWEIGHT_NORMAL, -1.5);
+ 
+-        wxClientDC     dc(this);
++        wxInfoDC     dc(this);
+         const wxString sample = wxString::FromUTF8("器件 09Ag²");
+         int            w = 0, lh = 0, vh = 0, sh = 0;
+         dc.SetFont(lblF);
+@@ -288,7 +288,7 @@ public:
+ private:
+     void syncMetrics()
+     {
+-        wxClientDC dc(this);
++        wxInfoDC dc(this);
+         dc.SetFont(LixteenMakeUiFont(wxFONTWEIGHT_BOLD, -0.5));
+         int w = 0, th = 0;
+         dc.GetTextExtent(wxString::FromUTF8("当前活动层 Top"), &w, &th);
+@@ -401,7 +401,7 @@ public:
+ private:
+     void syncMetrics()
+     {
+-        wxClientDC dc(this);
++        wxInfoDC dc(this);
+         dc.SetFont(LixteenMakeUiFont(wxFONTWEIGHT_BOLD, -1.0));
+         int w = 0, th = 0;
+         dc.GetTextExtent(wxString::FromUTF8("布通 100%"), &w, &th);
 diff --git a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp b/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
 index e441a6e3..586501df 100644
 --- a/src/lixteen/kicad_wb/lixteen_canvas_link_bar.cpp
@@ -2454,6 +2630,32 @@ index 938d16ee..8e12dcdd 100644
  {
  #ifdef __WXMSW__
      if (!aWin)
+diff --git a/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp b/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp
+index 9584bf32..31fd825d 100644
+--- a/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp
+@@ -114,7 +114,7 @@ public:
+         if (!aTooltip.empty())
+             SetToolTip(wxString::FromUTF8(aTooltip));
+ 
+-        wxClientDC dc(this);
++        wxInfoDC dc(this);
+         dc.SetFont(LixteenMakeUiFont(wxFONTWEIGHT_SEMIBOLD, -0.8));
+         int tw = 0, th = 0;
+         dc.GetTextExtent(m_label, &tw, &th);
+diff --git a/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp b/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp
+index d52e7366..2e7da85e 100644
+--- a/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp
++++ b/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp
+@@ -637,7 +637,7 @@ void LIXTEEN_EDITOR_BOTTOM_STRIP::recomputeLayout()
+     const int gap     = FromDIP(4);
+     const int scrollW = FromDIP(LixteenScaleUiDip(22));
+ 
+-    wxClientDC dc(this);
++    wxInfoDC dc(this);
+     const wxFont boldF  = MakeStripFont(this, dc, wxFONTWEIGHT_BOLD, 0);
+     const wxFont semiF  = MakeStripFont(this, dc, wxFONTWEIGHT_SEMIBOLD, 0);
+     const wxFont smallF = MakeStripFont(this, dc, wxFONTWEIGHT_SEMIBOLD, -1);
 diff --git a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
 index d60418fa..b598c27a 100644
 --- a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
@@ -2904,6 +3106,262 @@ index 3960f5ee..2fe2770a 100644
      slot.valid = false;
      if (!slot.bmp.IsOk())
      {
+diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.h b/src/lixteen/kicad_wb/lixteen_macos_embed.h
+new file mode 100644
+index 00000000..f39cf880
+--- /dev/null
++++ b/src/lixteen/kicad_wb/lixteen_macos_embed.h
+@@ -0,0 +1,38 @@
++#pragma once
++
++#include <wx/gdicmn.h>
++
++class wxTopLevelWindow;
++class wxWindow;
++
++namespace lixteen::wb
++{
++
++#ifdef __WXOSX__
++
++/**
++ * Strip window chrome (title bar, shadow, movable behavior) from a KiCad editor frame
++ * so it can be hosted seamlessly as a borderless AppKit child window inside the workbench.
++ */
++void LixteenMacPrepareEmbeddedChildFrame(wxTopLevelWindow* aChildFrame);
++
++/**
++ * Synchronize an embedded KiCad editor NSWindow to the exact screen rectangle of aLocalRect
++ * inside aHostContainer, attaching via [parentWindow addChildWindow:ordered:NSWindowAbove]
++ * when visible, or detaching & hiding when invisible/minimized.
++ *
++ * Returns true if the child window frame or visibility changed.
++ */
++bool LixteenMacSyncEmbeddedChildFrame(wxWindow* aHostContainer,
++                                      wxTopLevelWindow* aChildFrame,
++                                      const wxRect& aLocalRect,
++                                      bool aWantVisible);
++
++/**
++ * Detach an embedded KiCad editor NSWindow from its parent window and hide it.
++ */
++void LixteenMacDetachAndHideEmbeddedChildFrame(wxTopLevelWindow* aChildFrame);
++
++#endif  // __WXOSX__
++
++}  // namespace lixteen::wb
+diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.mm b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
+new file mode 100644
+index 00000000..823ac58a
+--- /dev/null
++++ b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
+@@ -0,0 +1,193 @@
++#include "kicad_wb/lixteen_macos_embed.h"
++
++#ifdef __WXOSX__
++
++#import <Cocoa/Cocoa.h>
++
++#include <wx/toplevel.h>
++#include <wx/window.h>
++
++#include <algorithm>
++#include <cmath>
++
++namespace lixteen::wb
++{
++namespace
++{
++
++NSWindow* GetNSWindow(wxTopLevelWindow* aWin)
++{
++    if (!aWin || aWin->IsBeingDeleted())
++    {
++        return nil;
++    }
++    return aWin->GetWXWindow();
++}
++
++}  // namespace
++
++void LixteenMacPrepareEmbeddedChildFrame(wxTopLevelWindow* aChildFrame)
++{
++    NSWindow* childWin = GetNSWindow(aChildFrame);
++    if (!childWin)
++    {
++        return;
++    }
++
++    if ([childWin styleMask] != NSWindowStyleMaskBorderless)
++    {
++        [childWin setStyleMask:NSWindowStyleMaskBorderless];
++    }
++    [childWin setHasShadow:NO];
++    [childWin setMovable:NO];
++    [childWin setMovableByWindowBackground:NO];
++    [childWin setExcludedFromWindowsMenu:YES];
++    [childWin setOpaque:YES];
++    [childWin setContentMinSize:NSMakeSize(120.0, 60.0)];
++    [childWin setCollectionBehavior:(NSWindowCollectionBehaviorMoveToActiveSpace |
++                                     NSWindowCollectionBehaviorFullScreenAuxiliary)];
++}
++
++void LixteenMacDetachAndHideEmbeddedChildFrame(wxTopLevelWindow* aChildFrame)
++{
++    if (!aChildFrame || aChildFrame->IsBeingDeleted())
++    {
++        return;
++    }
++
++    NSWindow* childWin = GetNSWindow(aChildFrame);
++    if (childWin)
++    {
++        NSWindow* curParent = [childWin parentWindow];
++        if (curParent)
++        {
++            [curParent removeChildWindow:childWin];
++        }
++    }
++
++    if (aChildFrame->IsShown())
++    {
++        aChildFrame->Show(false);
++    }
++    else if (childWin && [childWin isVisible])
++    {
++        [childWin orderOut:nil];
++    }
++}
++
++bool LixteenMacSyncEmbeddedChildFrame(wxWindow* aHostContainer,
++                                      wxTopLevelWindow* aChildFrame,
++                                      const wxRect& aLocalRect,
++                                      bool aWantVisible)
++{
++    if (!aChildFrame || aChildFrame->IsBeingDeleted())
++    {
++        return false;
++    }
++
++    if (!aHostContainer || aHostContainer->IsBeingDeleted())
++    {
++        LixteenMacDetachAndHideEmbeddedChildFrame(aChildFrame);
++        return false;
++    }
++
++    NSView*   hostView  = (NSView*)aHostContainer->GetHandle();
++    NSWindow* parentWin = hostView ? [hostView window] : nil;
++    NSWindow* childWin  = GetNSWindow(aChildFrame);
++    if (!childWin)
++    {
++        return false;
++    }
++
++    const bool hostVisible = aWantVisible && parentWin != nil && ![parentWin isMiniaturized] &&
++                             [parentWin isVisible] && aHostContainer->IsShownOnScreen() &&
++                             aLocalRect.width > 10 && aLocalRect.height > 10;
++
++    if (!hostVisible)
++    {
++        LixteenMacDetachAndHideEmbeddedChildFrame(aChildFrame);
++        return false;
++    }
++
++    if ([childWin styleMask] != NSWindowStyleMaskBorderless)
++    {
++        LixteenMacPrepareEmbeddedChildFrame(aChildFrame);
++    }
++
++    NSRect viewRect;
++    if ([hostView isFlipped])
++    {
++        viewRect = NSMakeRect(aLocalRect.x, aLocalRect.y, aLocalRect.width, aLocalRect.height);
++    }
++    else
++    {
++        const CGFloat h = [hostView bounds].size.height;
++        viewRect = NSMakeRect(aLocalRect.x, h - (aLocalRect.y + aLocalRect.height),
++                              aLocalRect.width, aLocalRect.height);
++    }
++
++    const NSRect winRect    = [hostView convertRect:viewRect toView:nil];
++    NSRect       screenRect = [parentWin convertRectToScreen:winRect];
++    screenRect.origin.x     = std::floor(screenRect.origin.x + 0.5);
++    screenRect.origin.y     = std::floor(screenRect.origin.y + 0.5);
++    screenRect.size.width   = std::max<CGFloat>(120.0, std::floor(screenRect.size.width + 0.5));
++    screenRect.size.height  = std::max<CGFloat>(60.0, std::floor(screenRect.size.height + 0.5));
++
++    const NSRect prevFrame = [childWin frame];
++    const bool   frameChanged =
++        (std::fabs(prevFrame.origin.x - screenRect.origin.x) > 0.5 ||
++         std::fabs(prevFrame.origin.y - screenRect.origin.y) > 0.5 ||
++         std::fabs(prevFrame.size.width - screenRect.size.width) > 0.5 ||
++         std::fabs(prevFrame.size.height - screenRect.size.height) > 0.5);
++
++    const bool wasShown = aChildFrame->IsShown();
++
++    // Keep child window at the same window level as the workbench so modal dialogs & popups
++    // always remain above the embedded editor canvas.
++    if ([childWin level] != [parentWin level])
++    {
++        [childWin setLevel:[parentWin level]];
++    }
++
++    // Apply target screen geometry BEFORE revealing to avoid any visible flash at old bounds.
++    if (frameChanged || !wasShown)
++    {
++        [childWin setFrame:screenRect display:NO];
++    }
++
++    if (!wasShown)
++    {
++        aChildFrame->Show(true);
++    }
++
++    NSWindow* curParent = [childWin parentWindow];
++    if (curParent && curParent != parentWin)
++    {
++        [curParent removeChildWindow:childWin];
++        curParent = nil;
++    }
++    if (curParent != parentWin)
++    {
++        [parentWin addChildWindow:childWin ordered:NSWindowAbove];
++    }
++
++    const NSRect postFrame = [childWin frame];
++    if (std::fabs(postFrame.origin.x - screenRect.origin.x) > 0.5 ||
++        std::fabs(postFrame.origin.y - screenRect.origin.y) > 0.5 ||
++        std::fabs(postFrame.size.width - screenRect.size.width) > 0.5 ||
++        std::fabs(postFrame.size.height - screenRect.size.height) > 0.5)
++    {
++        [childWin setFrame:screenRect display:YES];
++        return true;
++    }
++
++    if (frameChanged || !wasShown)
++    {
++        [childWin displayIfNeeded];
++    }
++    return frameChanged || !wasShown;
++}
++
++}  // namespace lixteen::wb
++
++#endif  // __WXOSX__
+diff --git a/src/lixteen/kicad_wb/lixteen_pdf_export_dialog.cpp b/src/lixteen/kicad_wb/lixteen_pdf_export_dialog.cpp
+index fe2b25de..feb4b87b 100644
+--- a/src/lixteen/kicad_wb/lixteen_pdf_export_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_pdf_export_dialog.cpp
+@@ -477,7 +477,7 @@ private:
+         const int    gapX = FromDIP(6);
+         const int    gapY = FromDIP(5);
+ 
+-        wxClientDC dc(this);
++        wxInfoDC dc(this);
+         dc.SetFont(LixteenMakeUiFont(wxFONTWEIGHT_SEMIBOLD, -0.9));
+ 
+         int curY = FromDIP(2);
 diff --git a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp b/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
 index a35268cd..7a5b4f10 100644
 --- a/src/lixteen/kicad_wb/lixteen_pdf_viewer_dialog.cpp
@@ -3103,37 +3561,69 @@ index 44712e4b..0a5f5f87 100644
                  {
                      m_pythonPathInput->SetValue(found);
 diff --git a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
-index 07edb8d1..22c457e9 100644
+index 07edb8d1..4d9134af 100644
 --- a/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_split_workspace.cpp
-@@ -1913,6 +1913,9 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
+@@ -1,4 +1,5 @@
+ #include "kicad_wb/lixteen_split_workspace.h"
++#include "kicad_wb/lixteen_macos_embed.h"
+ 
+ #include <class_draw_panel_gal.h>
+ #include <eda_draw_frame.h>
+@@ -1913,6 +1914,8 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
              ::SetParent(hwnd, targetParent);
          }
      }
 +#elif defined(__WXOSX__)
-+    // Top-level wxFrame cannot be reparented into a child NSView on Cocoa.
-+    aPcbPlayer->SetEmbeddedInWorkbench(false, nullptr);
++    lixteen::wb::LixteenMacPrepareEmbeddedChildFrame(aPcbPlayer);
  #else
      if (aPcbPlayer->GetParent() != m_pcbEmbedSlot)
      {
-@@ -1950,6 +1953,9 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
- {
-     if (aPcbPlayer && aRestoreTab)
-     {
-+#ifdef __WXOSX__
-+        aPcbPlayer->SetEmbeddedInWorkbench(false, nullptr);
-+#else
-         aPcbPlayer->SetEmbeddedInWorkbench(true, aRestoreTab);
- #ifdef __WXMSW__
-         if (HWND hwnd = static_cast<HWND>(aPcbPlayer->GetHWND());
-@@ -1966,6 +1972,7 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
-         {
-             aPcbPlayer->Reparent(aRestoreTab);
-         }
-+#endif
+@@ -1921,10 +1924,12 @@ void LIXTEEN_WORKSPACE_STAGE::AttachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer)
  #endif
+ 
+     SyncChildBounds();
++#ifndef __WXOSX__
+     if (!aPcbPlayer->IsShown())
+     {
+         aPcbPlayer->Show(true);
      }
-     m_attachedPcbPlayer = nullptr;
++#endif
+ 
+     if (EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>(aPcbPlayer))
+     {
+@@ -1961,6 +1966,8 @@ void LIXTEEN_WORKSPACE_STAGE::DetachLivePcbPlayer(KIWAY_PLAYER* aPcbPlayer, wxWi
+                 ::SetParent(hwnd, targetParent);
+             }
+         }
++#elif defined(__WXOSX__)
++        lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(aPcbPlayer);
+ #else
+         if (aPcbPlayer->GetParent() != aRestoreTab)
+         {
+@@ -2173,11 +2180,22 @@ void LIXTEEN_WORKSPACE_STAGE::SyncChildBounds()
+             const wxSize slotSz = m_pcbEmbedSlot->GetClientSize();
+             if (slotSz.x > 0 && slotSz.y > 0)
+             {
++#ifdef __WXOSX__
++                lixteen::wb::LixteenMacSyncEmbeddedChildFrame(
++                    m_pcbEmbedSlot, m_attachedPcbPlayer, wxRect(0, 0, slotSz.x, slotSz.y), true);
++#else
+                 m_attachedPcbPlayer->SetSize(0, 0, slotSz.x, slotSz.y);
++#endif
+                 m_attachedPcbPlayer->GetAuiManager().Update();
+             }
+         }
+     }
++#ifdef __WXOSX__
++    else if (m_attachedPcbPlayer)
++    {
++        lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(m_attachedPcbPlayer);
++    }
++#endif
+     Refresh();
+ }
+ 
 diff --git a/src/lixteen/kicad_wb/lixteen_webview_shared.h b/src/lixteen/kicad_wb/lixteen_webview_shared.h
 index 588d55f8..124a8155 100644
 --- a/src/lixteen/kicad_wb/lixteen_webview_shared.h
@@ -3277,26 +3767,308 @@ index f7d446a6..bf8b9750 100644
      {
          codexHome = home / ".codex";
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index 3a8830b8..6f8fea50 100644
+index 3a8830b8..dab2d0a1 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-@@ -1604,7 +1604,15 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -4,6 +4,7 @@
+ #include "kicad_wb/lixteen_sequoia_confirm.h"
+ #include "kicad_wb/lixteen_fp_sym_studio_dialogs.h"
+ #include "kicad_wb/lixteen_help_center_dialog.h"
++#include "kicad_wb/lixteen_macos_embed.h"
+ #include "kicad_wb/lixteen_quick_grid_dialog.h"
+ #include "kicad_wb/lixteen_settings_center_dialog.h"
+ #include "kicad_wb/lixteen_webview_shared.h"
+@@ -236,6 +237,7 @@ LIXTEEN_EDITOR_TAB_PANEL::LIXTEEN_EDITOR_TAB_PANEL(wxWindow* aParent,
+ #endif
  
- bool LIXTEEN_WORKBENCH_HOST::ShouldEmbedFrame(FRAME_T aFrameType) const
+     Bind(wxEVT_SIZE, &LIXTEEN_EDITOR_TAB_PANEL::onSize, this);
++    Bind(wxEVT_MOVE, &LIXTEEN_EDITOR_TAB_PANEL::onMove, this);
+     Bind(wxEVT_SHOW, &LIXTEEN_EDITOR_TAB_PANEL::onShow, this);
+     Bind(wxEVT_ERASE_BACKGROUND, [](wxEraseEvent&) {});
+ }
+@@ -243,6 +245,7 @@ LIXTEEN_EDITOR_TAB_PANEL::LIXTEEN_EDITOR_TAB_PANEL(wxWindow* aParent,
+ LIXTEEN_EDITOR_TAB_PANEL::~LIXTEEN_EDITOR_TAB_PANEL()
  {
+     Unbind(wxEVT_SIZE, &LIXTEEN_EDITOR_TAB_PANEL::onSize, this);
++    Unbind(wxEVT_MOVE, &LIXTEEN_EDITOR_TAB_PANEL::onMove, this);
+     Unbind(wxEVT_SHOW, &LIXTEEN_EDITOR_TAB_PANEL::onShow, this);
+ #ifdef __WXMSW__
+     if (m_player)
+@@ -260,6 +263,11 @@ LIXTEEN_EDITOR_TAB_PANEL::~LIXTEEN_EDITOR_TAB_PANEL()
+             ::SetParent(playerHwnd, nullptr);
+         }
+     }
++#elif defined(__WXOSX__)
++    if (m_player)
++    {
++        lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(m_player);
++    }
+ #endif
+     m_player = nullptr;
+ }
+@@ -278,6 +286,9 @@ void LIXTEEN_EDITOR_TAB_PANEL::SetPlayer(KIWAY_PLAYER* aPlayer)
+     m_playerAuiSyncedWhileShown = false;
+     m_lastSyncedSize            = wxSize(-1, -1);
+     m_lastSyncedDockW           = -1;
 +#ifdef __WXOSX__
-+    // On macOS (wxOSX/Cocoa), reparenting a top-level wxFrame (NSWindow) into a child wxPanel
-+    // is unsupported by AppKit and breaks wxGLCanvas / AUI hit-testing. Keep schematic & PCB
-+    // editors as full native macOS windows linked to the Lixteen workbench via KIWAY.
-+    (void)aFrameType;
-+    return false;
-+#else
-     return aFrameType == FRAME_SCH || aFrameType == FRAME_PCB_EDITOR;
++    m_lastSyncedScreenPos       = wxPoint(-100000, -100000);
 +#endif
  }
  
- void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
-@@ -1748,6 +1756,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+ void LIXTEEN_EDITOR_TAB_PANEL::SetCompactMode(bool aCompact)
+@@ -347,7 +358,13 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+     const int  bottomH  = showBottom ? FromDIP(m_bottomStrip->PreferredHeightDip()) : 0;
+     const bool showDock = false;
+     const bool showLink = (linkH > 0);
+-    if (!aForce && !m_splitBorrowed &&
++#ifdef __WXOSX__
++    const wxPoint screenPos = ClientToScreen(wxPoint(0, 0));
++    const bool    screenMoved = (screenPos != m_lastSyncedScreenPos);
++#else
++    const bool    screenMoved = false;
++#endif
++    if (!aForce && !m_splitBorrowed && !screenMoved &&
+         clientSize == m_lastSyncedSize && dockW == m_lastSyncedDockW &&
+         linkH == m_lastSyncedLinkH && bottomH == m_lastSyncedBottomH &&
+         (!m_toolDock || m_toolDock->IsShown() == showDock) &&
+@@ -397,6 +414,9 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+     m_lastSyncedDockW   = dockW;
+     m_lastSyncedLinkH   = linkH;
+     m_lastSyncedBottomH = bottomH;
++#ifdef __WXOSX__
++    m_lastSyncedScreenPos = screenPos;
++#endif
+ 
+     if (!m_player || m_splitBorrowed)
+     {
+@@ -407,6 +427,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+     const int playerW = std::max(120, clientSize.x - dockW);
+ 
+     const wxRect newBounds(playerX, bodyY, playerW, bodyH);
++#ifdef __WXOSX__
++    const bool wantVisible = m_readyToShow && IsShownOnScreen();
++    const bool rectChanged = lixteen::wb::LixteenMacSyncEmbeddedChildFrame(
++        this, m_player, newBounds, wantVisible);
++    if (rectChanged && !m_player->IsShown())
++    {
++        m_playerAuiSyncedWhileShown = false;
++    }
++#else
+     const bool   rectChanged = (m_player->GetRect() != newBounds);
+     if (rectChanged)
+     {
+@@ -416,6 +445,7 @@ void LIXTEEN_EDITOR_TAB_PANEL::SyncPlayerBounds(bool aForce)
+             m_playerAuiSyncedWhileShown = false;
+         }
+     }
++#endif
+     if (m_player->IsShown() && (aForce || rectChanged || !m_playerAuiSyncedWhileShown))
+     {
+         m_player->GetAuiManager().Update();
+@@ -440,6 +470,17 @@ void LIXTEEN_EDITOR_TAB_PANEL::onSize(wxSizeEvent& aEvent)
+     aEvent.Skip();
+ }
+ 
++void LIXTEEN_EDITOR_TAB_PANEL::onMove(wxMoveEvent& aEvent)
++{
++#ifdef __WXOSX__
++    if (IsShown())
++    {
++        SyncPlayerBounds(false);
++    }
++#endif
++    aEvent.Skip();
++}
++
+ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+ {
+     if (m_splitBorrowed)
+@@ -457,11 +498,15 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+                 return;
+             }
+ 
++#ifdef __WXOSX__
++            SyncPlayerBounds(true);
++#else
+             if (!m_player->IsShown())
+             {
+                 m_player->Show(true);
+             }
+             SyncPlayerBounds(false);
++#endif
+ 
+             if (EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>(m_player))
+             {
+@@ -487,10 +532,14 @@ void LIXTEEN_EDITOR_TAB_PANEL::onShow(wxShowEvent& aEvent)
+         }
+         else
+         {
++#ifdef __WXOSX__
++            lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(m_player);
++#else
+             if (m_player->IsShown())
+             {
+                 m_player->Show(false);
+             }
++#endif
+         }
+     }
+ 
+@@ -687,6 +736,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
+     m_appClosing                  = true;
+     m_suppressAutoActivateOnClose = true;
+ 
++#ifdef __WXOSX__
++    for (FRAME_T ft : {FRAME_SCH, FRAME_PCB_EDITOR})
++    {
++        if (LIXTEEN_EDITOR_TAB_PANEL* tab = FindTabByFrameType(ft))
++        {
++            if (KIWAY_PLAYER* pl = tab->GetPlayer())
++            {
++                lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(pl);
++            }
++        }
++    }
++#endif
++
+     LixteenRegisterBottomLoadStatusSink({});
+     if (m_loadStatusClearTimer)
+     {
+@@ -1535,28 +1597,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+         m_managerFrame->Bind(wxEVT_ICONIZE, [this, aliveWeak](wxIconizeEvent& aEvt)
+         {
+             const auto alive = aliveWeak.lock();
+-            if (alive && alive->load() && !aEvt.IsIconized() && m_managerFrame && !m_managerFrame->IsBeingDeleted())
++            if (alive && alive->load() && m_managerFrame && !m_managerFrame->IsBeingDeleted())
+             {
+-                m_managerFrame->CallAfter([this, aliveWeak]()
++                if (aEvt.IsIconized())
+                 {
+-                    const auto alive2 = aliveWeak.lock();
+-                    if (!alive2 || !alive2->load() || !m_managerFrame || m_managerFrame->IsBeingDeleted() ||
+-                        m_managerFrame->IsIconized())
++#ifdef __WXOSX__
++                    for (FRAME_T ft : {FRAME_SCH, FRAME_PCB_EDITOR})
+                     {
+-                        return;
++                        if (LIXTEEN_EDITOR_TAB_PANEL* tab = FindTabByFrameType(ft))
++                        {
++                            if (KIWAY_PLAYER* pl = tab->GetPlayer())
++                            {
++                                lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(pl);
++                            }
++                        }
+                     }
+-                    m_managerFrame->GetAuiManager().Update();
+-                    if (m_workspaceStage)
++#endif
++                }
++                else
++                {
++                    m_managerFrame->CallAfter([this, aliveWeak]()
+                     {
+-                        m_workspaceStage->SyncChildBounds();
+-                    }
+-                    SyncActiveTabLayout(true);
+-                    m_managerFrame->Layout();
+-                    m_managerFrame->Refresh();
+-                });
++                        const auto alive2 = aliveWeak.lock();
++                        if (!alive2 || !alive2->load() || !m_managerFrame || m_managerFrame->IsBeingDeleted() ||
++                            m_managerFrame->IsIconized())
++                        {
++                            return;
++                        }
++                        m_managerFrame->GetAuiManager().Update();
++                        if (m_workspaceStage)
++                        {
++                            m_workspaceStage->SyncChildBounds();
++                        }
++                        SyncActiveTabLayout(true);
++                        m_managerFrame->Layout();
++                        m_managerFrame->Refresh();
++                    });
++                }
+             }
+             aEvt.Skip();
+         });
++#ifdef __WXOSX__
++        auto scheduleMacEmbedSync = [this, aliveWeak](bool aForce)
++        {
++            const auto alive = aliveWeak.lock();
++            if (!alive || !alive->load() || m_appClosing || !m_managerFrame ||
++                m_managerFrame->IsBeingDeleted() || m_managerFrame->IsIconized())
++            {
++                return;
++            }
++            m_managerFrame->CallAfter([this, aliveWeak, aForce]()
++            {
++                const auto alive2 = aliveWeak.lock();
++                if (!alive2 || !alive2->load() || m_appClosing || !m_managerFrame ||
++                    m_managerFrame->IsBeingDeleted() || m_managerFrame->IsIconized())
++                {
++                    return;
++                }
++                if (m_workspaceStage)
++                {
++                    m_workspaceStage->SyncChildBounds();
++                }
++                SyncActiveTabLayout(aForce);
++            });
++        };
++        m_managerFrame->Bind(wxEVT_SIZE, [scheduleMacEmbedSync](wxSizeEvent& aEvt)
++        {
++            scheduleMacEmbedSync(false);
++            aEvt.Skip();
++        });
++        m_managerFrame->Bind(wxEVT_MOVE, [scheduleMacEmbedSync](wxMoveEvent& aEvt)
++        {
++            scheduleMacEmbedSync(false);
++            aEvt.Skip();
++        });
++        m_managerFrame->Bind(wxEVT_MAXIMIZE, [scheduleMacEmbedSync](wxMaximizeEvent& aEvt)
++        {
++            scheduleMacEmbedSync(true);
++            aEvt.Skip();
++        });
++        if (m_notebook)
++        {
++            m_notebook->Bind(wxEVT_MOVE, [scheduleMacEmbedSync](wxMoveEvent& aEvt)
++            {
++                scheduleMacEmbedSync(false);
++                aEvt.Skip();
++            });
++            m_notebook->Bind(wxEVT_SIZE, [scheduleMacEmbedSync](wxSizeEvent& aEvt)
++            {
++                scheduleMacEmbedSync(false);
++                aEvt.Skip();
++            });
++        }
++#endif
+         m_managerFrame->Bind(wxEVT_ACTIVATE, [this, aliveWeak](wxActivateEvent& aEvt)
+         {
+             const auto alive = aliveWeak.lock();
+@@ -1630,7 +1763,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+     aPlayer->Show(false);
+     aPlayer->SetSizeHints(120, 120, -1, -1);
+ 
+-    // Strip Win32 top-level menu bar before switching style to WS_CHILD
++    // Strip top-level menu bar before embedding so the unified workbench menu bar stays active
+     if (wxMenuBar* oldMenu = aPlayer->GetMenuBar())
+     {
+         aPlayer->SetMenuBar(nullptr);
+@@ -1659,6 +1792,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+         ::SetWindowPos(hwnd, nullptr, 0, 0, initW, initH,
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+     }
++#elif defined(__WXOSX__)
++    (void)initW;
++    (void)initH;
++    lixteen::wb::LixteenMacPrepareEmbeddedChildFrame(aPlayer);
+ #else
+     aPlayer->Reparent(tab);
+     aPlayer->SetSize(0, 0, initW, initH);
+@@ -1748,6 +1885,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -3320,6 +4092,106 @@ index 3a8830b8..6f8fea50 100644
      if (!m_notebook)
      {
          return;
+@@ -1927,6 +2081,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
+             ::ShowWindow(hwnd, SW_HIDE);
+         }
+     }
++#elif defined(__WXOSX__)
++    lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(aPlayer);
+ #endif
+ 
+     if (tab)
+@@ -2066,9 +2222,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
+         {
+             if (KIWAY_PLAYER* inactivePlayer = inactiveTab->GetPlayer())
+             {
+-                if (inactivePlayer->IsShown() && !inactiveTab->IsSplitBorrowed())
++                if (!inactiveTab->IsSplitBorrowed())
+                 {
+-                    inactivePlayer->Show(false);
++#ifdef __WXOSX__
++                    lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(inactivePlayer);
++#else
++                    if (inactivePlayer->IsShown())
++                    {
++                        inactivePlayer->Show(false);
++                    }
++#endif
+                 }
+             }
+         }
+@@ -2232,9 +2395,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+                 {
+                     if (KIWAY_PLAYER* inactivePl = inactiveTab->GetPlayer())
+                     {
+-                        if (inactivePl->IsShown() && !inactiveTab->IsSplitBorrowed())
++                        if (!inactiveTab->IsSplitBorrowed())
+                         {
+-                            inactivePl->Show(false);
++#ifdef __WXOSX__
++                            lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(inactivePl);
++#else
++                            if (inactivePl->IsShown())
++                            {
++                                inactivePl->Show(false);
++                            }
++#endif
+                         }
+                     }
+                 }
+@@ -2342,6 +2512,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+                     m_managerFrame->GetProjectTreePane()->HighlightActiveFile(
+                         aPlayer->GetActiveViewFileName());
+                 }
++#ifdef __WXOSX__
++                if (!editorTab->IsShown())
++                {
++                    editorTab->Show(true);
++                }
++                editorTab->SyncPlayerBounds(true);
++#else
+                 if (!aPlayer->IsShown())
+                 {
+                     aPlayer->Show(true);
+@@ -2351,6 +2528,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+                     editorTab->Show(true);
+                 }
+                 editorTab->SyncPlayerBounds(false);
++#endif
+                 syncPlayerChromeIfNeeded(aPlayer);
+                 flushPlayerThemeIfNeeded(aPlayer);
+                 focusCanvas = aPlayer->GetToolCanvas();
+@@ -2590,7 +2768,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
+         m_floatingLoadPill = pill;
+     }
+ 
+-    wxClientDC infoDc(pill);
++    wxInfoDC infoDc(pill);
+     const int  pillW  = lixteen::wb::MeasureSequoiaBottomLoadPillWidth(pill, infoDc, aSnap);
+     const int stripH = slotParent->FromDIP(LixteenScaleUiDip(38));
+     const int pillH  = slotParent->FromDIP(LixteenScaleUiDip(24));
+diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.h b/src/lixteen/kicad_wb/lixteen_workbench_host.h
+index 96794bc3..d2fd7a1d 100644
+--- a/src/lixteen/kicad_wb/lixteen_workbench_host.h
++++ b/src/lixteen/kicad_wb/lixteen_workbench_host.h
+@@ -118,6 +118,7 @@ public:
+ 
+ private:
+     void onSize(wxSizeEvent& aEvent);
++    void onMove(wxMoveEvent& aEvent);
+     void onShow(wxShowEvent& aEvent);
+ 
+     FRAME_T                                   m_frameType;
+@@ -134,6 +135,9 @@ private:
+     int                                       m_lastSyncedLinkH = -1;
+     int                                       m_lastSyncedBottomH = -1;
+     wxSize                                    m_lastSyncedSize{-1, -1};
++#ifdef __WXOSX__
++    wxPoint                                   m_lastSyncedScreenPos{-100000, -100000};
++#endif
+ };
+ 
+ 
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
 index 8fd5e127..a6ee615c 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp

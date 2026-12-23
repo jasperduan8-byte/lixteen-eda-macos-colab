@@ -15,17 +15,34 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "${REPO_ROOT}"
 
-echo "=== [1/7] Installing / Verifying Homebrew Dependencies ==="
-export HOMEBREW_NO_AUTO_UPDATE=1
-export HOMEBREW_NO_INSTALL_CLEANUP=1
-brew install \
-  cmake ninja ccache pkg-config swig gettext \
-  boost cairo pixman harfbuzz fontconfig freetype \
-  glm opencascade icu4c libgit2 nng protobuf zstd \
-  libngspice python@3.11 unixodbc glew wxwidgets
+FAST_MODE=0
+for arg in "$@"; do
+  case "${arg}" in
+    --fast) FAST_MODE=1 ;;
+  esac
+done
+
+REBUILD_LABEL="full"
+if [ "${FAST_MODE}" -eq 1 ]; then
+  REBUILD_LABEL="fast incremental"
+fi
+echo "=== Lixteen-EDA macOS arm64 Local Build (${REBUILD_LABEL}) ==="
+
+if [ "${FAST_MODE}" -eq 0 ]; then
+  echo "=== [1/7] Installing / Verifying Homebrew Dependencies ==="
+  export HOMEBREW_NO_AUTO_UPDATE=1
+  export HOMEBREW_NO_INSTALL_CLEANUP=1
+  brew install \
+    cmake ninja ccache pkg-config swig gettext \
+    boost cairo pixman harfbuzz fontconfig freetype \
+    glm opencascade icu4c libgit2 nng protobuf zstd \
+    libngspice python@3.11 unixodbc glew wxwidgets
+else
+  echo "=== [1/7] Skipping Homebrew Install (--fast mode) ==="
+fi
 
 UPSTREAM_COMMIT="333e9a026e19f1c5a42a539f5901fc9950fe67e3"
-echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (v1.0.23 @ ${UPSTREAM_COMMIT:0:10}) + macOS Retina/S-expr Patch ==="
+echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (v1.0.23 @ ${UPSTREAM_COMMIT:0:10}) + macOS Stability/Single-Window Patch ==="
 if [ ! -d "${REPO_ROOT}/Lixteen_Eda_Public/.git" ]; then
   git init "${REPO_ROOT}/Lixteen_Eda_Public"
   git -C "${REPO_ROOT}/Lixteen_Eda_Public" remote add origin https://github.com/lsl116-lsl/Lixteen_Eda_Public.git
@@ -34,9 +51,55 @@ if [ "$(git -C "${REPO_ROOT}/Lixteen_Eda_Public" rev-parse HEAD 2>/dev/null || t
   git -C "${REPO_ROOT}/Lixteen_Eda_Public" fetch --depth 1 origin "${UPSTREAM_COMMIT}"
   git -C "${REPO_ROOT}/Lixteen_Eda_Public" checkout -f FETCH_HEAD
 fi
-git -C "${REPO_ROOT}/Lixteen_Eda_Public" reset --hard "${UPSTREAM_COMMIT}"
-git -C "${REPO_ROOT}/Lixteen_Eda_Public" clean -fd
-git -C "${REPO_ROOT}/Lixteen_Eda_Public" apply "${REPO_ROOT}/patches/0001-posix-macos-colab-core.patch"
+
+python3 - "${REPO_ROOT}/Lixteen_Eda_Public" "${UPSTREAM_COMMIT}" "${REPO_ROOT}/patches/0001-posix-macos-colab-core.patch" <<'PY'
+import hashlib, os, subprocess, sys
+from pathlib import Path
+
+repo = Path(sys.argv[1])
+commit = sys.argv[2]
+patch = Path(sys.argv[3])
+
+def sha256(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+def dirty_paths():
+    out = subprocess.check_output(
+        ["git", "-C", str(repo), "status", "--porcelain", "-uall"], text=True
+    )
+    paths = []
+    for line in out.splitlines():
+        if len(line) > 3:
+            paths.append(line[3:].strip())
+    return paths
+
+saved = {}
+for rel in dirty_paths():
+    p = repo / rel
+    if p.is_file() and not p.is_symlink():
+        st = p.stat()
+        saved[rel] = (sha256(p), st.st_atime_ns, st.st_mtime_ns)
+
+subprocess.run(["git", "-C", str(repo), "reset", "--hard", commit], check=True)
+subprocess.run(["git", "-C", str(repo), "clean", "-fd"], check=True)
+subprocess.run(["git", "-C", str(repo), "apply", str(patch)], check=True)
+
+preserved = 0
+changed = 0
+for rel in dirty_paths():
+    p = repo / rel
+    if p.is_file() and not p.is_symlink():
+        if rel in saved and sha256(p) == saved[rel][0]:
+            os.utime(p, ns=(saved[rel][1], saved[rel][2]))
+            preserved += 1
+        else:
+            changed += 1
+print(f"[INFO] Patch synced: {changed} changed file(s), {preserved} unchanged file timestamp(s) preserved.")
+PY
 git -C "${REPO_ROOT}/Lixteen_Eda_Public" status --short
 
 echo "=== [3/7] Configuring KiCad 10.0.6 + Lixteen Workbench (macOS arm64) ==="
@@ -69,35 +132,39 @@ export PKG_CONFIG_PATH="${NGSPICE_PREFIX}/lib/pkgconfig:${ICU_PREFIX}/lib/pkgcon
 
 PREFIX_PATHS="${BREW_PREFIX};${OCC_PREFIX};${NGSPICE_PREFIX};${GETTEXT_PREFIX};${ICU_PREFIX};${WX_PREFIX};$(brew --prefix protobuf);$(brew --prefix abseil);$(brew --prefix unixodbc)"
 
-cmake -S "${REPO_ROOT}/Lixteen_Eda_Public/engine/kicad" \
-      -B "${REPO_ROOT}/build-gui" \
-      -G Ninja \
-      -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_INSTALL_PREFIX="${REPO_ROOT}/install-gui" \
-      -DCMAKE_OSX_ARCHITECTURES=arm64 \
-      -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
-      -DCMAKE_PREFIX_PATH="${PREFIX_PATHS}" \
-      -DCMAKE_C_COMPILER_LAUNCHER=ccache \
-      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
-      -DPYTHON_FRAMEWORK="${PY_FW}" \
-      -DPYTHON_EXECUTABLE="${PY_EXE}" \
-      -DPYTHON_INCLUDE_DIR="${PY_INC}" \
-      -DPYTHON_LIBRARY="${PY_LIB}" \
-      -DNGSPICE_ROOT_DIR="${NGSPICE_PREFIX}" \
-      -DNGSPICE_LIBRARY="${NGSPICE_PREFIX}/lib/libngspice.0.dylib" \
-      -DNGSPICE_LIB_NAME="ngspice" \
-      -DOCC_INCLUDE_DIR="${OCC_PREFIX}/include/opencascade" \
-      -DOCC_LIBRARY_DIR="${OCC_PREFIX}/lib" \
-      -DwxWidgets_CONFIG_EXECUTABLE="${WX_PREFIX}/bin/wx-config" \
-      -DKICAD_BUILD_QA_TESTS=OFF \
-      -DKICAD_INSTALL_DEMOS=OFF \
-      -DKICAD_SCRIPTING_WXPYTHON=OFF \
-      -DKICAD_USE_SENTRY=OFF \
-      -DKICAD_UPDATE_CHECK=OFF \
-      -DKICAD_IPC_API=OFF \
-      -DKICAD_BUILD_I18N=ON \
-      -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=OFF \
-      -DKICAD_OSX_CODESIGN=OFF
+if [ "${FAST_MODE}" -eq 0 ] || [ ! -f "${REPO_ROOT}/build-gui/build.ninja" ]; then
+  cmake -S "${REPO_ROOT}/Lixteen_Eda_Public/engine/kicad" \
+        -B "${REPO_ROOT}/build-gui" \
+        -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="${REPO_ROOT}/install-gui" \
+        -DCMAKE_OSX_ARCHITECTURES=arm64 \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 \
+        -DCMAKE_PREFIX_PATH="${PREFIX_PATHS}" \
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache \
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+        -DPYTHON_FRAMEWORK="${PY_FW}" \
+        -DPYTHON_EXECUTABLE="${PY_EXE}" \
+        -DPYTHON_INCLUDE_DIR="${PY_INC}" \
+        -DPYTHON_LIBRARY="${PY_LIB}" \
+        -DNGSPICE_ROOT_DIR="${NGSPICE_PREFIX}" \
+        -DNGSPICE_LIBRARY="${NGSPICE_PREFIX}/lib/libngspice.0.dylib" \
+        -DNGSPICE_LIB_NAME="ngspice" \
+        -DOCC_INCLUDE_DIR="${OCC_PREFIX}/include/opencascade" \
+        -DOCC_LIBRARY_DIR="${OCC_PREFIX}/lib" \
+        -DwxWidgets_CONFIG_EXECUTABLE="${WX_PREFIX}/bin/wx-config" \
+        -DKICAD_BUILD_QA_TESTS=OFF \
+        -DKICAD_INSTALL_DEMOS=OFF \
+        -DKICAD_SCRIPTING_WXPYTHON=OFF \
+        -DKICAD_USE_SENTRY=OFF \
+        -DKICAD_UPDATE_CHECK=OFF \
+        -DKICAD_IPC_API=OFF \
+        -DKICAD_BUILD_I18N=ON \
+        -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=OFF \
+        -DKICAD_OSX_CODESIGN=OFF
+else
+  echo "[INFO] Reusing existing Ninja build directory (--fast mode; CMake auto-reconfigures if CMakeLists changed)."
+fi
 
 echo "=== [4/7] Building & Installing (using $(sysctl -n hw.ncpu) CPU cores) ==="
 NCPU="$(sysctl -n hw.ncpu)"
@@ -345,23 +412,30 @@ echo "=== [6/7] Smoke Testing Lixteen-EDA.app ==="
 "${APP_DIR}/Contents/MacOS/kicad-cli" --version
 LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "${APP_DIR}/Contents/MacOS/lixteen-mcp-server" --self-test
 
-echo "=== [7/7] Packaging DMG & Installing to /Applications/Lixteen-EDA.app ==="
-DMG_STAGE="${REPO_ROOT}/dmg-stage"
+echo "=== [7/7] Installing to /Applications/Lixteen-EDA.app ==="
 DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.23-macOS-arm64.dmg"
-rm -rf "${DMG_STAGE}" "${DMG_OUT}"
-mkdir -p "${DMG_STAGE}"
-ditto "${APP_DIR}" "${DMG_STAGE}/Lixteen-EDA.app"
-ln -s /Applications "${DMG_STAGE}/Applications"
-hdiutil create -volname "Lixteen EDA" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
-shasum -a 256 "${DMG_OUT}" > "${DMG_OUT}.sha256"
+if [ "${FAST_MODE}" -eq 0 ]; then
+  DMG_STAGE="${REPO_ROOT}/dmg-stage"
+  rm -rf "${DMG_STAGE}" "${DMG_OUT}"
+  mkdir -p "${DMG_STAGE}"
+  ditto "${APP_DIR}" "${DMG_STAGE}/Lixteen-EDA.app"
+  ln -s /Applications "${DMG_STAGE}/Applications"
+  hdiutil create -volname "Lixteen EDA" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
+  shasum -a 256 "${DMG_OUT}" > "${DMG_OUT}.sha256"
+else
+  echo "[INFO] Skipping DMG compression in --fast mode (run without --fast to package .dmg)."
+fi
 
 rm -rf "/Applications/Lixteen-EDA.app"
 ditto "${APP_DIR}" "/Applications/Lixteen-EDA.app"
 xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
+"/Applications/Lixteen-EDA.app/Contents/MacOS/kicad-cli" --version
 
 echo ""
 echo "================================================================"
 echo "[DONE] Installed: /Applications/Lixteen-EDA.app"
-echo "[DONE] DMG built: ${DMG_OUT}"
+if [ "${FAST_MODE}" -eq 0 ]; then
+  echo "[DONE] DMG built: ${DMG_OUT}"
+fi
 echo "Run: open /Applications/Lixteen-EDA.app"
 echo "================================================================"
