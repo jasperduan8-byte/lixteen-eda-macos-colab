@@ -2644,10 +2644,43 @@ index 9584bf32..31fd825d 100644
          int tw = 0, th = 0;
          dc.GetTextExtent(m_label, &tw, &th);
 diff --git a/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp b/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp
-index d52e7366..2e7da85e 100644
+index d52e7366..e822a942 100644
 --- a/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.cpp
-@@ -637,7 +637,7 @@ void LIXTEEN_EDITOR_BOTTOM_STRIP::recomputeLayout()
+@@ -24,10 +24,20 @@ namespace lixteen::wb
+ namespace
+ {
+ 
+-wxFont MakeStripFont(const wxWindow* aWin, const wxDC& aDc, wxFontWeight aWeight, int aDeltaPt = 0)
++wxFont MakeStripFont(const wxWindow* aWin, const BottomStripMeasureDC& aDc, wxFontWeight aWeight, int aDeltaPt = 0)
+ {
+-    return LixteenScaleFontForMemoryDC(
+-        aWin, aDc, LixteenMakeUiFont(aWeight, static_cast<double>(aDeltaPt) - 0.5));
++    const wxFont base = LixteenMakeUiFont(aWeight, static_cast<double>(aDeltaPt) - 0.5);
++#ifdef __WXOSX__
++    (void)aWin;
++    (void)aDc;
++    return base;
++#else
++    if (const auto* fullDc = dynamic_cast<const wxDC*>(&aDc))
++    {
++        return LixteenScaleFontForMemoryDC(aWin, *fullDc, base);
++    }
++    return base;
++#endif
+ }
+ 
+ wxColour BlendColours(const wxColour& aA, const wxColour& aB, double aT)
+@@ -158,7 +168,7 @@ void DrawSequoiaReadyCheckGlyph(wxGraphicsContext& aGc,
+ }  // namespace
+ 
+ int MeasureSequoiaBottomLoadPillWidth(wxWindow*                            aWin,
+-                                      wxDC&                                aDc,
++                                      BottomStripMeasureDC&                aDc,
+                                       const LIXTEEN_BOTTOM_LOAD_SNAPSHOT&  aSnap)
+ {
+     if (!aWin || (aSnap.phase != LIXTEEN_BOTTOM_LOAD_PHASE::Loading &&
+@@ -637,7 +647,7 @@ void LIXTEEN_EDITOR_BOTTOM_STRIP::recomputeLayout()
      const int gap     = FromDIP(4);
      const int scrollW = FromDIP(LixteenScaleUiDip(22));
  
@@ -2656,6 +2689,34 @@ index d52e7366..2e7da85e 100644
      const wxFont boldF  = MakeStripFont(this, dc, wxFONTWEIGHT_BOLD, 0);
      const wxFont semiF  = MakeStripFont(this, dc, wxFONTWEIGHT_SEMIBOLD, 0);
      const wxFont smallF = MakeStripFont(this, dc, wxFONTWEIGHT_SEMIBOLD, -1);
+diff --git a/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.h b/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.h
+index 17d79641..5e501a20 100644
+--- a/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.h
++++ b/src/lixteen/kicad_wb/lixteen_editor_bottom_strip.h
+@@ -3,6 +3,7 @@
+ #include <frame_type.h>
+ #include <lixteen_load_status_bridge.h>
+ #include <lixteen_theme_bridge.h>
++#include <wx/dc.h>
+ #include <wx/panel.h>
+ #include <wx/timer.h>
+ 
+@@ -15,8 +16,14 @@ class LIXTEEN_WORKBENCH_HOST;
+ namespace lixteen::wb
+ {
+ 
++#if wxCHECK_VERSION(3, 3, 0)
++using BottomStripMeasureDC = wxReadOnlyDC;
++#else
++using BottomStripMeasureDC = wxDC;
++#endif
++
+ int  MeasureSequoiaBottomLoadPillWidth(wxWindow*                            aWin,
+-                                       wxDC&                                aDc,
++                                       BottomStripMeasureDC&                aDc,
+                                        const LIXTEEN_BOTTOM_LOAD_SNAPSHOT&  aSnap);
+ void DrawSequoiaBottomLoadPill(wxWindow*                            aWin,
+                                wxDC&                                aDc,
 diff --git a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
 index d60418fa..b598c27a 100644
 --- a/src/lixteen/kicad_wb/lixteen_help_center_dialog.cpp
