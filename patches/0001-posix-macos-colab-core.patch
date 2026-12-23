@@ -3321,10 +3321,24 @@ index 3a8830b8..6f8fea50 100644
      {
          return;
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
-index 8fd5e127..a5f42865 100644
+index 8fd5e127..a6ee615c 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
-@@ -921,30 +921,30 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
+@@ -845,9 +845,13 @@ void LIXTEEN_WORKBENCH_HOST::applyUpdateCheckBadgeState(const lixteen::update::U
+ 
+ void LIXTEEN_WORKBENCH_HOST::SyncUpdateNotificationBadge()
+ {
++#ifdef __WXMSW__
+     void* frameHwnd = (m_managerFrame && !m_managerFrame->IsBeingDeleted())
+                           ? reinterpret_cast<void*>(m_managerFrame->GetHWND())
+                           : nullptr;
++#else
++    void* frameHwnd = nullptr;
++#endif
+     LixteenSetPendingUpdateBadge(frameHwnd, m_pendingUpdateBadgeActive);
+ 
+     if (!m_managerFrame || m_managerFrame->IsBeingDeleted())
+@@ -921,30 +925,30 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
      }
      m_startupUpdateChecked = true;
  
