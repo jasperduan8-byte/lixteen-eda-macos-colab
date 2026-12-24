@@ -785,10 +785,18 @@ index ec8ce9e3..642b59e2 100644
      appendPageItem( aScreen, aLabel );
      rememberInterfaceLabelSource( aScreen, aLabel, aSourceWires );
 diff --git a/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp b/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp
-index c6f5e627..e374509d 100644
+index c6f5e627..08d9d84f 100644
 --- a/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp
 +++ b/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp
-@@ -2078,11 +2078,77 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+@@ -27,6 +27,7 @@
+ #include <cctype>
+ #include <cmath>
+ #include <cstdlib>
++#include <functional>
+ #include <limits>
+ #include <map>
+ #include <memory>
+@@ -2078,11 +2079,77 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
          }
      }
  
@@ -868,7 +876,7 @@ index c6f5e627..e374509d 100644
          if( !unit.symbol )
              continue;
  
-@@ -2185,6 +2251,8 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+@@ -2185,6 +2252,8 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
          if( !unit.symbol )
              continue;
  
@@ -877,7 +885,243 @@ index c6f5e627..e374509d 100644
          const int bodyStyles = unit.convert ? 2 : 1;
  
          for( int bodyStyle = 1; bodyStyle <= bodyStyles; ++bodyStyle )
-@@ -2235,8 +2303,8 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+@@ -2192,8 +2261,219 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+             const ORCAD_SYMBOL_DEF& view = bodyStyle == 1 ? *unit.symbol : *unit.convert;
+             const int               stamp = unit.convert ? bodyStyle : 0;
+ 
++            // Find the largest axis-aligned body rectangle in DBU (including inside GROUP_PRIM)
++            // so zero-length OrCAD pins placed at the outer tip of drawn stub lines can recover
++            // their real pin length into the symbol body (placing pin names inside the box and
++            // pin numbers centered above the pin stub).
++            bool    hasBodyRect = false;
++            int     rectMinX = 0;
++            int     rectMaxX = 0;
++            int     rectMinY = 0;
++            int     rectMaxY = 0;
++            int64_t bestRectArea = 0;
++
++            auto considerRect = [&]( int aX1, int aY1, int aX2, int aY2 )
++            {
++                int x1 = std::min( aX1, aX2 );
++                int x2 = std::max( aX1, aX2 );
++                int y1 = std::min( aY1, aY2 );
++                int y2 = std::max( aY1, aY2 );
++                int64_t area = static_cast<int64_t>( x2 - x1 ) * ( y2 - y1 );
++
++                if( area > bestRectArea )
++                {
++                    bestRectArea = area;
++                    rectMinX = x1;
++                    rectMaxX = x2;
++                    rectMinY = y1;
++                    rectMaxY = y2;
++                    hasBodyRect = true;
++                }
++            };
++
++            struct STUB_SEG
++            {
++                int    x1 = 0;
++                int    y1 = 0;
++                int    x2 = 0;
++                int    y2 = 0;
++                size_t topPrimIdx = std::numeric_limits<size_t>::max();
++            };
++
++            std::vector<STUB_SEG> stubSegs;
++
++            std::function<void( const ORCAD_PRIMITIVE&, int, int, size_t )> collectGeom =
++                    [&]( const ORCAD_PRIMITIVE& aPrim, int aOffX, int aOffY, size_t aTopIdx )
++            {
++                if( aPrim.kind == ORCAD_PRIM_KIND::GROUP_PRIM )
++                {
++                    for( const ORCAD_PRIMITIVE& child : aPrim.children )
++                        collectGeom( child, aOffX + aPrim.x1, aOffY + aPrim.y1, std::numeric_limits<size_t>::max() );
++
++                    return;
++                }
++
++                if( aPrim.kind == ORCAD_PRIM_KIND::RECTANGLE )
++                {
++                    considerRect( aPrim.x1 + aOffX, aPrim.y1 + aOffY, aPrim.x2 + aOffX, aPrim.y2 + aOffY );
++                }
++                else if( aPrim.kind == ORCAD_PRIM_KIND::LINE )
++                {
++                    int x1 = aPrim.x1 + aOffX;
++                    int y1 = aPrim.y1 + aOffY;
++                    int x2 = aPrim.x2 + aOffX;
++                    int y2 = aPrim.y2 + aOffY;
++
++                    if( ( x1 == x2 ) != ( y1 == y2 ) )
++                        stubSegs.push_back( { x1, y1, x2, y2, aTopIdx } );
++                }
++                else if( ( aPrim.kind == ORCAD_PRIM_KIND::POLYLINE || aPrim.kind == ORCAD_PRIM_KIND::POLYGON )
++                         && aPrim.points.size() == 2 )
++                {
++                    int x1 = aPrim.points[0].x + aOffX;
++                    int y1 = aPrim.points[0].y + aOffY;
++                    int x2 = aPrim.points[1].x + aOffX;
++                    int y2 = aPrim.points[1].y + aOffY;
++
++                    if( ( x1 == x2 ) != ( y1 == y2 ) )
++                        stubSegs.push_back( { x1, y1, x2, y2, aTopIdx } );
++                }
++                else if( ( aPrim.kind == ORCAD_PRIM_KIND::POLYLINE || aPrim.kind == ORCAD_PRIM_KIND::POLYGON )
++                         && aPrim.points.size() >= 4 && aPrim.points.size() <= 5 )
++                {
++                    int minX = aPrim.points[0].x + aOffX;
++                    int maxX = minX;
++                    int minY = aPrim.points[0].y + aOffY;
++                    int maxY = minY;
++
++                    for( const ORCAD_POINT& pt : aPrim.points )
++                    {
++                        minX = std::min( minX, pt.x + aOffX );
++                        maxX = std::max( maxX, pt.x + aOffX );
++                        minY = std::min( minY, pt.y + aOffY );
++                        maxY = std::max( maxY, pt.y + aOffY );
++                    }
++
++                    bool allOnBox = true;
++
++                    for( const ORCAD_POINT& pt : aPrim.points )
++                    {
++                        int px = pt.x + aOffX;
++                        int py = pt.y + aOffY;
++
++                        if( ( px != minX && px != maxX ) || ( py != minY && py != maxY ) )
++                        {
++                            allOnBox = false;
++                            break;
++                        }
++                    }
++
++                    if( allOnBox )
++                        considerRect( minX, minY, maxX, maxY );
++                }
++            };
++
+             for( size_t primitiveIndex = 0; primitiveIndex < view.primitives.size(); ++primitiveIndex )
++                collectGeom( view.primitives[primitiveIndex], 0, 0, primitiveIndex );
++
++            std::vector<ORCAD_SYMBOL_PIN> resolvedPins = view.pins;
++            std::vector<bool>             skipPrimitive( view.primitives.size(), false );
++
++            if( !entry.isPower )
+             {
++                auto distToBodyRectSq = [&]( int aX, int aY ) -> int64_t
++                {
++                    int64_t dx = aX < rectMinX ? ( rectMinX - aX ) : ( aX > rectMaxX ? ( aX - rectMaxX ) : 0 );
++                    int64_t dy = aY < rectMinY ? ( rectMinY - aY ) : ( aY > rectMaxY ? ( aY - rectMaxY ) : 0 );
++                    return dx * dx + dy * dy;
++                };
++
++                for( size_t pi = 0; pi < resolvedPins.size(); ++pi )
++                {
++                    ORCAD_SYMBOL_PIN& pin = resolvedPins[pi];
++                    int               position = pin.position >= 0 ? pin.position : static_cast<int>( pi );
++
++                    if( position < static_cast<int>( unit.pinIgnore.size() ) && unit.pinIgnore[position] )
++                        continue;
++
++                    int pinOffset = pi < unit.pinOffsets.size() ? unit.pinOffsets[pi] : 0;
++
++                    if( pinOffset != 0 || ( pin.shapeBits & 0x80 ) != 0 )
++                        continue;
++
++                    if( pin.startX != pin.hotptX || pin.startY != pin.hotptY )
++                        continue;
++
++                    bool matched = false;
++
++                    for( const STUB_SEG& seg : stubSegs )
++                    {
++                        int otherX = 0;
++                        int otherY = 0;
++
++                        if( seg.x1 == pin.hotptX && seg.y1 == pin.hotptY )
++                        {
++                            otherX = seg.x2;
++                            otherY = seg.y2;
++                        }
++                        else if( seg.x2 == pin.hotptX && seg.y2 == pin.hotptY )
++                        {
++                            otherX = seg.x1;
++                            otherY = seg.y1;
++                        }
++                        else
++                        {
++                            continue;
++                        }
++
++                        int len = std::abs( otherX - pin.hotptX ) + std::abs( otherY - pin.hotptY );
++
++                        if( len < 5 || len > 80 )
++                            continue;
++
++                        if( hasBodyRect
++                            && distToBodyRectSq( otherX, otherY ) >= distToBodyRectSq( pin.hotptX, pin.hotptY ) )
++                        {
++                            continue;
++                        }
++
++                        pin.startX = otherX;
++                        pin.startY = otherY;
++
++                        if( seg.topPrimIdx < skipPrimitive.size() )
++                            skipPrimitive[seg.topPrimIdx] = true;
++
++                        matched = true;
++                        break;
++                    }
++
++                    if( !matched && hasBodyRect )
++                    {
++                        if( pin.hotptY >= rectMinY && pin.hotptY <= rectMaxY )
++                        {
++                            if( pin.hotptX < rectMinX && rectMinX - pin.hotptX >= 5 && rectMinX - pin.hotptX <= 80 )
++                                pin.startX = rectMinX;
++                            else if( pin.hotptX > rectMaxX && pin.hotptX - rectMaxX >= 5
++                                     && pin.hotptX - rectMaxX <= 80 )
++                                pin.startX = rectMaxX;
++                        }
++                        else if( pin.hotptX >= rectMinX && pin.hotptX <= rectMaxX )
++                        {
++                            if( pin.hotptY < rectMinY && rectMinY - pin.hotptY >= 5 && rectMinY - pin.hotptY <= 80 )
++                                pin.startY = rectMinY;
++                            else if( pin.hotptY > rectMaxY && pin.hotptY - rectMaxY >= 5
++                                     && pin.hotptY - rectMaxY <= 80 )
++                                pin.startY = rectMaxY;
++                        }
++                    }
++                }
++            }
++
++            for( size_t primitiveIndex = 0; primitiveIndex < view.primitives.size(); ++primitiveIndex )
++            {
++                if( skipPrimitive[primitiveIndex] )
++                    continue;
++
+                 const ORCAD_PRIMITIVE& primitive = view.primitives[primitiveIndex];
+ 
+                 if( laterRectangleOccludesTextUnderscores( view.primitives, primitiveIndex ) )
+@@ -2213,11 +2493,11 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+ 
+             BOX2I bodyBox = symbol->GetBodyBoundingBox( unitNo, stamp, false, false );
+ 
+-            for( size_t pi = 0; pi < view.pins.size(); ++pi )
++            for( size_t pi = 0; pi < resolvedPins.size(); ++pi )
+             {
+-                ORCAD_SYMBOL_PIN sourcePin = view.pins[pi];
+-                int              position = view.pins[pi].position >= 0 ? view.pins[pi].position
+-                                                                        : static_cast<int>( pi );
++                ORCAD_SYMBOL_PIN sourcePin = resolvedPins[pi];
++                int              position = resolvedPins[pi].position >= 0 ? resolvedPins[pi].position
++                                                                           : static_cast<int>( pi );
+ 
+                 if( position < static_cast<int>( unit.pinIgnore.size() ) && unit.pinIgnore[position] )
+                     continue;
+@@ -2235,8 +2515,8 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
                  emit.unit = unitNo;
                  emit.power = entry.isPower;
                  emit.nameOverride = entry.isPower ? entry.powerNet : std::string();
