@@ -784,6 +784,110 @@ index ec8ce9e3..642b59e2 100644
  
      appendPageItem( aScreen, aLabel );
      rememberInterfaceLabelSource( aScreen, aLabel, aSourceWires );
+diff --git a/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp b/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp
+index c6f5e627..e374509d 100644
+--- a/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp
++++ b/engine/kicad/eeschema/sch_io/orcad/orcad_converter_symbols.cpp
+@@ -2078,11 +2078,77 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+         }
+     }
+ 
+-    bool showPinNames = defaultShowPinNames;
+-    bool showPinNumbers = defaultShowPinNumbers;
++    auto resolveUnitPinVisibility = [&]( const UNIT_INFO& aUnit ) -> std::pair<bool, bool>
++    {
++        bool uShowNames = defaultShowPinNames;
++        bool uShowNumbers = defaultShowPinNumbers;
++
++        if( aUnit.symbol && aUnit.symbol->generalFlags >= 0 )
++        {
++            uShowNumbers = ( aUnit.symbol->generalFlags & 0x04 ) == 0;
++            uShowNames = ( aUnit.symbol->generalFlags & 0x01 ) != 0;
++        }
++
++        // Some OrCAD heterogeneous/generated IC symbols leave generalFlags bit 0 cleared while
++        // keeping pin numbers visible and storing real descriptive signal names on pins without
++        // replacement TEXT primitives inside the symbol body. Keep those IC pin names visible.
++        if( !entry.isPower && aUnit.symbol && !uShowNames && uShowNumbers )
++        {
++            size_t descriptivePins = 0;
++
++            for( size_t pinIndex = 0; pinIndex < aUnit.symbol->pins.size(); ++pinIndex )
++            {
++                const ORCAD_SYMBOL_PIN& p = aUnit.symbol->pins[pinIndex];
++                int position = p.position >= 0 ? p.position : static_cast<int>( pinIndex );
++
++                if( position < static_cast<int>( aUnit.pinIgnore.size() ) && aUnit.pinIgnore[position] )
++                    continue;
++
++                if( p.name.size() < 2 || p.name.compare( 0, 4, "$PIN" ) == 0 )
++                    continue;
++
++                if( position < static_cast<int>( aUnit.pinNumbers.size() )
++                    && OrcadIEquals( p.name, aUnit.pinNumbers[position] ) )
++                {
++                    continue;
++                }
++
++                bool hasAlpha = std::any_of( p.name.begin(), p.name.end(),
++                                             []( unsigned char c ) { return std::isalpha( c ) != 0; } );
++
++                if( hasAlpha )
++                    ++descriptivePins;
++            }
++
++            const size_t minDescriptive = entry.units.size() > 1 ? 2 : 4;
++
++            if( descriptivePins >= minDescriptive )
++            {
++                size_t bodyTexts = 0;
++
++                for( const ORCAD_PRIMITIVE& prim : aUnit.symbol->primitives )
++                {
++                    if( prim.kind == ORCAD_PRIM_KIND::TEXT && !prim.text.empty() )
++                        ++bodyTexts;
++                }
++
++                if( bodyTexts < descriptivePins )
++                    uShowNames = true;
++            }
++        }
++
++        return { uShowNames, uShowNumbers };
++    };
++
++    bool showPinNames = false;
++    bool showPinNumbers = false;
+ 
+     for( const UNIT_INFO& unit : entry.units )
+     {
++        auto [uNames, uNumbers] = resolveUnitPinVisibility( unit );
++        showPinNames |= uNames;
++        showPinNumbers |= uNumbers;
++
+         if( !unit.symbol )
+             continue;
+ 
+@@ -2185,6 +2251,8 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+         if( !unit.symbol )
+             continue;
+ 
++        auto [unitShowPinNames, unitShowPinNumbers] = resolveUnitPinVisibility( unit );
++
+         const int bodyStyles = unit.convert ? 2 : 1;
+ 
+         for( int bodyStyle = 1; bodyStyle <= bodyStyles; ++bodyStyle )
+@@ -2235,8 +2303,8 @@ LIB_SYMBOL* ORCAD_CONVERTER::kicadSymbolFor( const std::string& aLibName )
+                 emit.unit = unitNo;
+                 emit.power = entry.isPower;
+                 emit.nameOverride = entry.isPower ? entry.powerNet : std::string();
+-                emit.nameVisible = defaultShowPinNames;
+-                emit.showPinNumbers = defaultShowPinNumbers;
++                emit.nameVisible = unitShowPinNames;
++                emit.showPinNumbers = unitShowPinNumbers;
+                 emit.numberVisible = position >= static_cast<int>( unit.pinNumberVisible.size() )
+                                      || unit.pinNumberVisible[position];
+                 emit.hidden = pinOffset != 0;
 diff --git a/engine/kicad/kicad/CMakeLists.txt b/engine/kicad/kicad/CMakeLists.txt
 index 385aa340..450fa4a9 100644
 --- a/engine/kicad/kicad/CMakeLists.txt
