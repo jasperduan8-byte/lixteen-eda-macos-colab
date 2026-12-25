@@ -4631,6 +4631,42 @@ index 9003a88c..39c6b97f 100644
  #endif
      m_mcpIpcServer.Stop();
  }
+diff --git a/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp b/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp
+index 7a44a1d1..18dc44ff 100644
+--- a/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp
++++ b/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp
+@@ -63,13 +63,15 @@ void AppendRigidFlexDrcEntries(KICAD_MANAGER_FRAME*
+     if (!aManagerFrame || !aManagerFrame->IsProjectActive())
+         return;
+ 
+-    PCB_BASE_FRAME* pcbFrame = dynamic_cast<PCB_BASE_FRAME*>(aPcbPlayer);
++    PCB_BASE_FRAME* pcbFrame = (aPcbPlayer && aPcbPlayer->IsType(FRAME_PCB_EDITOR))
++                                   ? static_cast<PCB_BASE_FRAME*>(aPcbPlayer)
++                                   : nullptr;
+     BOARD*          liveBrd  = pcbFrame ? pcbFrame->GetBoard() : nullptr;
+ 
+     std::filesystem::path boardPath;
+     if (liveBrd && !liveBrd->GetFileName().IsEmpty())
+     {
+-        boardPath = std::filesystem::path(liveBrd->GetFileName().ToStdWstring());
++        boardPath = lixteen::util::PathFromUtf8(liveBrd->GetFileName().ToStdString(wxConvUTF8));
+     }
+     else
+     {
+@@ -611,8 +613,11 @@ bool LIXTEEN_WORKBENCH_HOST::BuildLiveSimBoardSnapshot(lixteen::sim::SimBoardSna
+             }
+         }
+     }
+-    PCB_BASE_FRAME* livePcbFrame = dynamic_cast<PCB_BASE_FRAME*>(LoadedPlayer(FRAME_PCB_EDITOR));
+-    BOARD*          liveBoard    = livePcbFrame ? livePcbFrame->GetBoard() : nullptr;
++    KIWAY_PLAYER*   livePcbPlayer = LoadedPlayer(FRAME_PCB_EDITOR);
++    PCB_BASE_FRAME* livePcbFrame  = (livePcbPlayer && livePcbPlayer->IsType(FRAME_PCB_EDITOR))
++                                        ? static_cast<PCB_BASE_FRAME*>(livePcbPlayer)
++                                        : nullptr;
++    BOARD*          liveBoard     = livePcbFrame ? livePcbFrame->GetBoard() : nullptr;
+ 
+     if (aOut.stackup.copper_layers.empty() && livePcbFrame)
+     {
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 index 56f6bf55..2a47a6c6 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
