@@ -5915,6 +5915,19 @@ index e44fc7bc..80b8387d 100644
 +#endif
  
  } // namespace lixteen::update
+diff --git a/src/lixteen/workbench/auto_save_policy.cpp b/src/lixteen/workbench/auto_save_policy.cpp
+index 54574788..a924cfd6 100644
+--- a/src/lixteen/workbench/auto_save_policy.cpp
++++ b/src/lixteen/workbench/auto_save_policy.cpp
+@@ -165,7 +165,7 @@ bool inspectSnapshot(const fs::path& dir, std::vector<fs::path>& docs, std::stri
+         const auto mtime = fs::last_write_time(doc, ec);
+         if (ec) return false;
+         manifest += doc.filename().string() + " " + std::to_string(size) + " "
+-                    + std::to_string(mtime.time_since_epoch().count()) + "\n";
++                    + std::to_string(static_cast<std::int64_t>(mtime.time_since_epoch().count())) + "\n";
+     }
+     if (!sealed) return true;
+     if (fs::file_size(dir / marker, ec) != manifest.size() || ec) return false;
 diff --git a/src/lixteen/workbench/crash_diagnostics.cpp b/src/lixteen/workbench/crash_diagnostics.cpp
 index 08ced50a..1678f2d9 100644
 --- a/src/lixteen/workbench/crash_diagnostics.cpp
