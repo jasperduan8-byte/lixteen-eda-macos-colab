@@ -41,15 +41,16 @@ else
   echo "=== [1/7] Skipping Homebrew Install (--fast mode) ==="
 fi
 
-UPSTREAM_COMMIT="333e9a026e19f1c5a42a539f5901fc9950fe67e3"
-echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (v1.0.23 @ ${UPSTREAM_COMMIT:0:10}) + macOS Stability/Single-Window Patch ==="
+UPSTREAM_COMMIT="eaae9bf1ea0f866184433725397bea7a183949fb"
+echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (ViaLeap v1.1.0 @ ${UPSTREAM_COMMIT:0:10}) + macOS Stability/Single-Window Patch ==="
 if [ ! -d "${REPO_ROOT}/Lixteen_Eda_Public/.git" ]; then
   git init "${REPO_ROOT}/Lixteen_Eda_Public"
   git -C "${REPO_ROOT}/Lixteen_Eda_Public" remote add origin https://github.com/lsl116-lsl/Lixteen_Eda_Public.git
 fi
 if [ "$(git -C "${REPO_ROOT}/Lixteen_Eda_Public" rev-parse HEAD 2>/dev/null || true)" != "${UPSTREAM_COMMIT}" ]; then
-  git -C "${REPO_ROOT}/Lixteen_Eda_Public" fetch --depth 1 origin "${UPSTREAM_COMMIT}"
-  git -C "${REPO_ROOT}/Lixteen_Eda_Public" checkout -f FETCH_HEAD
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" fetch --depth 1 origin "${UPSTREAM_COMMIT}" \
+    || git -C "${REPO_ROOT}/Lixteen_Eda_Public" fetch --depth 1 origin main
+  git -C "${REPO_ROOT}/Lixteen_Eda_Public" checkout -f "${UPSTREAM_COMMIT}"
 fi
 
 python3 - "${REPO_ROOT}/Lixteen_Eda_Public" "${UPSTREAM_COMMIT}" "${REPO_ROOT}/patches/0001-posix-macos-colab-core.patch" <<'PY'
@@ -207,10 +208,15 @@ if [ -d "${REPO_ROOT}/Lixteen_Eda_Public/assets/fonts" ]; then
   mkdir -p "${APP_DIR}/Contents/SharedSupport/fonts"
   cp -R "${REPO_ROOT}/Lixteen_Eda_Public/assets/fonts/"* "${APP_DIR}/Contents/SharedSupport/fonts/"
 fi
+if [ -d "${REPO_ROOT}/Lixteen_Eda_Public/assets/brand" ]; then
+  mkdir -p "${APP_DIR}/Contents/SharedSupport/brand"
+  cp -R "${REPO_ROOT}/Lixteen_Eda_Public/assets/brand/"* "${APP_DIR}/Contents/SharedSupport/brand/"
+fi
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleName Lixteen EDA" "${APP_DIR}/Contents/Info.plist" || true
-/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string Lixteen EDA" "${APP_DIR}/Contents/Info.plist" 2>/dev/null || \
-  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Lixteen EDA" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleName ViaLeap" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string ViaLeap" "${APP_DIR}/Contents/Info.plist" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ViaLeap" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.1.0" "${APP_DIR}/Contents/Info.plist" || true
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.lixteen.eda" "${APP_DIR}/Contents/Info.plist" || true
 
 if [ -f "${REPO_ROOT}/Lixteen_Eda_Public/assets/icons/lixteen_app.ico" ]; then
@@ -420,14 +426,14 @@ if [ -x "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" ]; the
   LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" --self-test
 fi
 
-DMG_OUT="${REPO_ROOT}/Lixteen-EDA-v1.0.23-macOS-arm64.dmg"
+DMG_OUT="${REPO_ROOT}/ViaLeap-v1.1.0-macOS-arm64.dmg"
 if [ "${FAST_MODE}" -eq 0 ]; then
   DMG_STAGE="${REPO_ROOT}/dmg-stage"
   rm -rf "${DMG_STAGE}" "${DMG_OUT}"
   mkdir -p "${DMG_STAGE}"
   ditto "/Applications/Lixteen-EDA.app" "${DMG_STAGE}/Lixteen-EDA.app"
   ln -s /Applications "${DMG_STAGE}/Applications"
-  hdiutil create -volname "Lixteen EDA" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
+  hdiutil create -volname "ViaLeap 1.1.0" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
   shasum -a 256 "${DMG_OUT}" > "${DMG_OUT}.sha256"
 else
   echo "[INFO] Skipping DMG compression in --fast mode (run without --fast to package .dmg)."
