@@ -414,10 +414,17 @@ done
 codesign --force --sign - "${APP_DIR}"
 codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
-echo "=== [6/7] Installing to /Applications/Lixteen-EDA.app (Fresh Non-Cloned Copy) ==="
+echo "=== [6/7] Installing to /Applications/Lixteen-EDA.app (Fresh Non-Cloned Tar Copy) ==="
 rm -rf "/Applications/Lixteen-EDA.app"
-cp -Rp "${APP_DIR}" "/Applications/Lixteen-EDA.app"
+tar -C "${INSTALL_DIR}" -cf - "Lixteen-EDA.app" | tar -C "/Applications" -xf -
 xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
+for bin in /Applications/Lixteen-EDA.app/Contents/MacOS/*; do
+  if [ -f "${bin}" ] && [ ! -L "${bin}" ]; then
+    codesign --remove-signature "${bin}" 2>/dev/null || true
+    codesign --force --sign - "${bin}"
+  fi
+done
+codesign --force --sign - "/Applications/Lixteen-EDA.app"
 
 echo "=== [7/7] Smoke Testing & Optional DMG Packaging ==="
 "/Applications/Lixteen-EDA.app/Contents/MacOS/kicad-cli" --version
