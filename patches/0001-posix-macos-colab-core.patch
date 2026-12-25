@@ -17579,6 +17579,126 @@ index ccf2a48f..c2a2e55b 100644
                             PCB_IO_MGR::PADS );
  }
  
+diff --git a/engine/kicad/kicad/kicad_manager_frame.cpp b/engine/kicad/kicad/kicad_manager_frame.cpp
+index 99bca648..8fedf59f 100644
+--- a/engine/kicad/kicad/kicad_manager_frame.cpp
++++ b/engine/kicad/kicad/kicad_manager_frame.cpp
+@@ -47,6 +47,7 @@
+ #include <lixteen_load_status_bridge.h>
+ #include <widgets/wx_progress_reporters.h>
+ #include <wx/msgdlg.h>
++#include <wx/timer.h>
+ #include <eda_base_frame.h>
+ #include <executable_names.h>
+ #include <file_history.h>
+@@ -1144,14 +1145,21 @@ bool KICAD_MANAGER_FRAME::canCloseWindow( wxCloseEvent& aEvent )
+         if( HWND hwnd = static_cast<HWND>( GetHWND() ) )
+             ::PostMessageW( hwnd, WM_CLOSE, 0, 0 );
+ #else
+-        const bool forceClose = !aEvent.CanVeto();
+-        wxWeakRef<KICAD_MANAGER_FRAME> selfRef( this );
+-        CallAfter(
+-                [selfRef, forceClose]()
+-                {
+-                    if( selfRef && !selfRef->IsBeingDeleted() && !selfRef->m_isClosing )
+-                        selfRef->Close( forceClose );
+-                } );
++        struct DeferredCloseRetryTimer : public wxTimer
++        {
++            wxWeakRef<KICAD_MANAGER_FRAME> target;
++            bool                           force = false;
++
++            void Notify() override
++            {
++                if( target && !target->IsBeingDeleted() && !target->m_isClosing )
++                    target->Close( force );
++            }
++        };
++        static DeferredCloseRetryTimer s_retryTimer;
++        s_retryTimer.target = this;
++        s_retryTimer.force  = !aEvent.CanVeto();
++        s_retryTimer.StartOnce( 25 );
+ #endif
+         return false;
+     }
+@@ -1166,6 +1174,7 @@ bool KICAD_MANAGER_FRAME::canCloseWindow( wxCloseEvent& aEvent )
+     if( m_lixteenHost && m_lixteenHost->IsPendingUpdateRestart() )
+     {
+         m_lixteenHost->SetAppClosing( true );
++        m_lixteenHost->DetachEmbeddedChildWindowsForExit();
+         m_lixteenHost->SaveResumeSessionSnapshot( false, true );
+         m_lixteenHost->SetSplitMode( lixteen::wb::WorkbenchSplitMode::Single );
+         m_lixteenHost->ClearAllParkedHotDocuments();
+@@ -1212,17 +1221,20 @@ bool KICAD_MANAGER_FRAME::canCloseWindow( wxCloseEvent& aEvent )
+         m_lixteenHost->SetAppClosing( true );
+ 
+         // All embedded schematic/PCB edits were already confirmed in ConfirmSaveModifiedDocumentsBeforeClose().
+-        // When no standalone non-embedded sub-editor is open to show its own prompt, hide the main window
+-        // and clear its taskbar button BEFORE tearing down large 14-layer boards / local history so closing
+-        // feels instantaneous (< 50 ms) instead of freezing the UI during teardown.
++        // When no standalone non-embedded sub-editor is open to show its own prompt, detach any
++        // embedded macOS child windows and hide the main window BEFORE tearing down large boards /
++        // local history so closing feels instantaneous and never leaves orphaned child NSWindows.
+         const bool hasStandaloneSubEditor =
+                 Kiway().Player( FRAME_FOOTPRINT_EDITOR, false ) != nullptr
+                 || Kiway().Player( FRAME_SCH_SYMBOL_EDITOR, false ) != nullptr
+                 || Kiway().Player( FRAME_PL_EDITOR, false ) != nullptr
+-                || Kiway().Player( FRAME_GERBER, false ) != nullptr;
++                || Kiway().Player( FRAME_GERBER, false ) != nullptr
++                || Kiway().Player( FRAME_SIMULATOR, false ) != nullptr
++                || Kiway().Player( FRAME_CVPCB, false ) != nullptr;
+ 
+         if( !hasStandaloneSubEditor )
+         {
++            m_lixteenHost->DetachEmbeddedChildWindowsForExit();
+             hidEarlyForExit = true;
+             Show( false );
+ #ifdef __WXMSW__
+@@ -1255,6 +1267,8 @@ bool KICAD_MANAGER_FRAME::canCloseWindow( wxCloseEvent& aEvent )
+             if( HWND hwnd = static_cast<HWND>( GetHWND() ) )
+                 ::ShowWindow( hwnd, SW_SHOW );
+ #endif
++            if( m_lixteenHost )
++                m_lixteenHost->SyncActiveTabLayout( true );
+         }
+ 
+         if( aEvent.CanVeto() )
+@@ -1434,8 +1448,34 @@ bool KICAD_MANAGER_FRAME::CloseProject( bool aSave )
+                         std::filesystem::path( closedProjectFile.wc_str() ) );
+             }
+         }
+-        if( !Kiway().PlayersClose( false ) )
++        if( appClosing && m_lixteenHost )
++        {
++            // Close non-embedded standalone editors first so unsaved standalone editors
++            // (Symbol/Footprint/Drawing Sheet/Simulator) can still prompt normally.
++            for( unsigned i = 0; i < KIWAY_PLAYER_COUNT; ++i )
++            {
++                const FRAME_T ft = FRAME_T( i );
++                if( m_lixteenHost->ShouldEmbedFrame( ft ) )
++                    continue;
++                if( !Kiway().PlayerClose( ft, false ) )
++                    return false;
++            }
++            // Embedded SCH/PCB save/discard decisions were already confirmed and committed in
++            // ConfirmSaveModifiedDocumentsBeforeClose(); detach macOS child windows and
++            // force-close them so they can never veto exit or pop a hidden prompt.
++            m_lixteenHost->DetachEmbeddedChildWindowsForExit();
++            for( unsigned i = 0; i < KIWAY_PLAYER_COUNT; ++i )
++            {
++                const FRAME_T ft = FRAME_T( i );
++                if( !m_lixteenHost->ShouldEmbedFrame( ft ) )
++                    continue;
++                (void) Kiway().PlayerClose( ft, true );
++            }
++        }
++        else if( !Kiway().PlayersClose( false ) )
++        {
+             return false;
++        }
+     }
+ 
+     // Abort and synchronously join any in-progress background preload workers, since they touch
 diff --git a/engine/kicad/pcbnew/files.cpp b/engine/kicad/pcbnew/files.cpp
 index 38b00643..07518f39 100644
 --- a/engine/kicad/pcbnew/files.cpp
@@ -34620,10 +34740,10 @@ index 00000000..5d03160a
 +}  // namespace lixteen::wb
 diff --git a/src/lixteen/kicad_wb/lixteen_macos_embed.mm b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
 new file mode 100644
-index 00000000..750eabd1
+index 00000000..c4c46a93
 --- /dev/null
 +++ b/src/lixteen/kicad_wb/lixteen_macos_embed.mm
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,281 @@
 +#include "kicad_wb/lixteen_macos_embed.h"
 +
 +#ifdef __WXOSX__
@@ -34689,9 +34809,19 @@ index 00000000..750eabd1
 +        {
 +            [curParent removeChildWindow:childWin];
 +        }
-+        if (NSView* contentView = [childWin contentView])
++        NSView* contentView = [childWin contentView];
++        if (contentView)
 +        {
 +            [contentView setHidden:YES];
++        }
++        NSView* wxView = (NSView*)aChildFrame->GetHandle();
++        if (wxView && wxView != contentView)
++        {
++            [wxView setHidden:YES];
++        }
++        if ([childWin isVisible])
++        {
++            [childWin orderOut:nil];
 +        }
 +    }
 +
@@ -34699,9 +34829,20 @@ index 00000000..750eabd1
 +    {
 +        aChildFrame->Show(false);
 +    }
-+    else if (childWin && [childWin isVisible])
++
++    // EDA_BASE_FRAME::Show(false) skips wxFrame::Show(false) when embedded in the workbench,
++    // so unconditionally ensure the backing NSWindow is detached and ordered out afterwards too.
++    if (childWin)
 +    {
-+        [childWin orderOut:nil];
++        NSWindow* curParent = [childWin parentWindow];
++        if (curParent)
++        {
++            [curParent removeChildWindow:childWin];
++        }
++        if ([childWin isVisible])
++        {
++            [childWin orderOut:nil];
++        }
 +    }
 +}
 +
@@ -35386,7 +35527,7 @@ index 7a44a1d1..18dc44ff 100644
      if (aOut.stackup.copper_layers.empty() && livePcbFrame)
      {
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
-index 56f6bf55..2a47a6c6 100644
+index 56f6bf55..50abda37 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.cpp
 @@ -6,6 +6,7 @@
@@ -35579,27 +35720,47 @@ index 56f6bf55..2a47a6c6 100644
          }
      }
  
-@@ -754,6 +837,19 @@ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
-     m_appClosing                  = true;
-     m_suppressAutoActivateOnClose = true;
+@@ -749,11 +832,39 @@ LIXTEEN_WORKBENCH_HOST::LIXTEEN_WORKBENCH_HOST(KICAD_MANAGER_FRAME* aManagerFram
+         });
+ }
  
++void LIXTEEN_WORKBENCH_HOST::DetachEmbeddedChildWindowsForExit()
++{
 +#ifdef __WXOSX__
 +    for (FRAME_T ft : {FRAME_SCH, FRAME_PCB_EDITOR})
 +    {
++        KIWAY_PLAYER* tabPlayer = nullptr;
 +        if (LIXTEEN_EDITOR_TAB_PANEL* tab = FindTabByFrameType(ft))
 +        {
-+            if (KIWAY_PLAYER* pl = tab->GetPlayer())
++            tabPlayer = tab->GetPlayer();
++            if (tabPlayer)
 +            {
-+                lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(pl);
++                lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(tabPlayer);
++            }
++        }
++        if (m_managerFrame)
++        {
++            if (KIWAY_PLAYER* kiwayPlayer = m_managerFrame->Kiway().Player(ft, false);
++                kiwayPlayer && kiwayPlayer != tabPlayer)
++            {
++                lixteen::wb::LixteenMacDetachAndHideEmbeddedChildFrame(kiwayPlayer);
 +            }
 +        }
 +    }
 +#endif
++}
++
+ void LIXTEEN_WORKBENCH_HOST::PrepareForWindowDestroy()
+ {
+     m_appClosing                  = true;
+     m_suppressAutoActivateOnClose = true;
+ 
++    DetachEmbeddedChildWindowsForExit();
 +
      LixteenRegisterBottomLoadStatusSink({});
      if (m_loadStatusClearTimer)
      {
-@@ -1605,28 +1701,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
+@@ -1605,28 +1716,99 @@ void LIXTEEN_WORKBENCH_HOST::AttachNotebookAndUi(
          m_managerFrame->Bind(wxEVT_ICONIZE, [this, aliveWeak](wxIconizeEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
@@ -35713,7 +35874,7 @@ index 56f6bf55..2a47a6c6 100644
          m_managerFrame->Bind(wxEVT_ACTIVATE, [this, aliveWeak](wxActivateEvent& aEvt)
          {
              const auto alive = aliveWeak.lock();
-@@ -1697,7 +1864,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1697,7 +1879,7 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
      aPlayer->Show(false);
      aPlayer->SetSizeHints(120, 120, -1, -1);
  
@@ -35722,7 +35883,7 @@ index 56f6bf55..2a47a6c6 100644
      if (wxMenuBar* oldMenu = aPlayer->GetMenuBar())
      {
          aPlayer->SetMenuBar(nullptr);
-@@ -1726,6 +1893,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1726,6 +1908,10 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
          ::SetWindowPos(hwnd, nullptr, 0, 0, initW, initH,
                         SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
      }
@@ -35733,7 +35894,7 @@ index 56f6bf55..2a47a6c6 100644
  #else
      aPlayer->Reparent(tab);
      aPlayer->SetSize(0, 0, initW, initH);
-@@ -1820,6 +1991,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
+@@ -1820,6 +2006,23 @@ void LIXTEEN_WORKBENCH_HOST::EmbedPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameTy
  
  void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType)
  {
@@ -35757,7 +35918,7 @@ index 56f6bf55..2a47a6c6 100644
      if (!m_notebook)
      {
          return;
-@@ -1848,7 +2036,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
+@@ -1848,7 +2051,11 @@ void LIXTEEN_WORKBENCH_HOST::ActivatePlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFram
                  m_notebook->SetPageText(static_cast<size_t>(idx), newLabel);
              }
              syncPlayerChromeIfNeeded(aPlayer);
@@ -35769,7 +35930,7 @@ index 56f6bf55..2a47a6c6 100644
          }
          tab->Show(false);
          // StripNotebookBordersAndSyncTheme + SyncPlayerBounds keep the newly embedded tab ready;
-@@ -1999,6 +2191,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
+@@ -1999,6 +2206,8 @@ void LIXTEEN_WORKBENCH_HOST::DetachPlayer(KIWAY_PLAYER* aPlayer, FRAME_T aFrameT
              ::ShowWindow(hwnd, SW_HIDE);
          }
      }
@@ -35778,7 +35939,7 @@ index 56f6bf55..2a47a6c6 100644
  #endif
  
      if (tab)
-@@ -2141,9 +2335,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
+@@ -2141,9 +2350,16 @@ void LIXTEEN_WORKBENCH_HOST::syncNotebookPageVisibility()
          {
              if (KIWAY_PLAYER* inactivePlayer = inactiveTab->GetPlayer())
              {
@@ -35797,7 +35958,7 @@ index 56f6bf55..2a47a6c6 100644
                  }
              }
          }
-@@ -2307,9 +2508,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2307,9 +2523,16 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      if (KIWAY_PLAYER* inactivePl = inactiveTab->GetPlayer())
                      {
@@ -35816,7 +35977,7 @@ index 56f6bf55..2a47a6c6 100644
                          }
                      }
                  }
-@@ -2417,6 +2625,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2417,6 +2640,13 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      m_managerFrame->GetProjectTreePane()->HighlightActiveFile(
                          aPlayer->GetActiveViewFileName());
                  }
@@ -35830,7 +35991,7 @@ index 56f6bf55..2a47a6c6 100644
                  if (!aPlayer->IsShown())
                  {
                      aPlayer->Show(true);
-@@ -2426,6 +2641,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2426,6 +2656,7 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                      editorTab->Show(true);
                  }
                  editorTab->SyncPlayerBounds(false);
@@ -35838,7 +35999,7 @@ index 56f6bf55..2a47a6c6 100644
                  syncPlayerChromeIfNeeded(aPlayer);
                  flushPlayerThemeIfNeeded(aPlayer);
                  focusCanvas = aPlayer->GetToolCanvas();
-@@ -2508,6 +2724,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
+@@ -2508,6 +2739,9 @@ void LIXTEEN_WORKBENCH_HOST::activateNotebookPage(int aTargetIdx,
                  {
                      ::InvalidateRect(galHwnd, nullptr, FALSE);
                  }
@@ -35848,7 +36009,7 @@ index 56f6bf55..2a47a6c6 100644
  #else
                  galCanvas->Refresh();
  #endif
-@@ -2665,7 +2884,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
+@@ -2665,7 +2899,7 @@ void LIXTEEN_WORKBENCH_HOST::syncFloatingBottomLoadPill(
          m_floatingLoadPill = pill;
      }
  
@@ -35858,7 +36019,7 @@ index 56f6bf55..2a47a6c6 100644
      const int stripH = slotParent->FromDIP(LixteenScaleUiDip(38));
      const int pillH  = slotParent->FromDIP(LixteenScaleUiDip(24));
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.h b/src/lixteen/kicad_wb/lixteen_workbench_host.h
-index 1715c55a..6e8f7fe4 100644
+index 1715c55a..4fd1340c 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.h
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.h
 @@ -119,6 +119,7 @@ public:
@@ -35877,6 +36038,14 @@ index 1715c55a..6e8f7fe4 100644
 +    wxPoint                                   m_lastSyncedScreenPos{-100000, -100000};
 +#endif
  };
+ 
+ 
+@@ -929,6 +933,7 @@ public:
+     void OnManagerIdle();
+     void SetAppClosing(bool aClosing) { m_appClosing = aClosing; }
+     bool IsAppClosing() const { return m_appClosing; }
++    void DetachEmbeddedChildWindowsForExit();
+     void PrepareForWindowDestroy();
  
  
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
@@ -35962,6 +36131,54 @@ index 2670f7e4..e22b5e4b 100644
                                        "Cadence Allegro (*.brd;*.mcm;*.sip)|*.brd;*.mcm;*.sip|"
                                        "All files (*.*)|*.*");
          wxFileDialog fd(&dlg, wxString::FromUTF8("选择 PCB 源文件"), wxEmptyString, wxEmptyString,
+diff --git a/src/lixteen/kicad_wb/lixteen_workbench_save_staging.cpp b/src/lixteen/kicad_wb/lixteen_workbench_save_staging.cpp
+index 80f2b524..26854220 100644
+--- a/src/lixteen/kicad_wb/lixteen_workbench_save_staging.cpp
++++ b/src/lixteen/kicad_wb/lixteen_workbench_save_staging.cpp
+@@ -1,5 +1,6 @@
+ #include <lixteen_perf_scope.h>
+ #include "kicad_wb/lixteen_workbench_host_internal.h"
++#include "kicad_wb/lixteen_sequoia_confirm.h"
+ #include "lixteen/workbench/auto_save_policy.h"
+ #include <lixteen_vector_icons.h>
+ #include <wx/dcbuffer.h>
+@@ -1109,6 +1110,7 @@ int RunConfirmSaveModifiedDocsDialog(wxWindow* aParent,
+     lixteen::wb::SyncWindowSubtreeExplorerTheme(&dlg, dark);
+     dlg.Layout();
+     dlg.CentreOnParent();
++    dlg.Raise();
+ 
+     return dlg.ShowModal();
+ }
+@@ -1151,7 +1153,7 @@ bool LIXTEEN_WORKBENCH_HOST::ConfirmSaveModifiedDocumentsBeforeClose()
+     for (FRAME_T ft : {FRAME_PCB_EDITOR, FRAME_SCH})
+     {
+         KIWAY_PLAYER* pl = m_managerFrame->Kiway().Player(ft, false);
+-        if (!pl || !pl->HasLoadedProjectDocument())
++        if (!pl)
+         {
+             continue;
+         }
+@@ -1284,5 +1286,18 @@ bool LIXTEEN_WORKBENCH_HOST::ConfirmSaveModifiedDocumentsBeforeClose()
+     }
+ 
+     SyncAllPlayerTitles();
+-    return allCommitted;
++    if (!allCommitted)
++    {
++        lixteen::wb::SequoiaActionDialogSpec spec;
++        spec.title             = "保存文档失败";
++        spec.message           = "部分修改文档未能成功写入磁盘（可能是目标文件只读或路径不可写）。\n是否放弃未保存修改并强制关闭软件？";
++        spec.icon              = lixteen::wb::SequoiaDialogIcon::Warning;
++        spec.primary_label     = "仍强制关闭";
++        spec.primary_variant   = lixteen::wb::MacButtonVariant::DangerSoft;
++        spec.cancel_label      = "取消";
++        spec.default_to_cancel = true;
++        const auto res = lixteen::wb::ShowSequoiaActionDialog(m_managerFrame, spec);
++        return res.action == lixteen::wb::SequoiaDialogAction::Primary;
++    }
++    return true;
+ }
 diff --git a/src/lixteen/kicad_wb/parts_db/parts_db_schematic_sync.cpp b/src/lixteen/kicad_wb/parts_db/parts_db_schematic_sync.cpp
 index a923e479..394f2f2f 100644
 --- a/src/lixteen/kicad_wb/parts_db/parts_db_schematic_sync.cpp
