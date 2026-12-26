@@ -300,6 +300,11 @@ def get_deps(p: Path):
     out = subprocess.check_output(["otool", "-L", str(p)], text=True)
     return [line.strip().split(" ")[0] for line in out.splitlines()[1:] if line.strip()]
 
+def get_install_id(p: Path):
+    out = subprocess.check_output(["otool", "-D", str(p)], text=True)
+    lines = [l.strip() for l in out.splitlines() if l.strip()]
+    return lines[1] if len(lines) >= 2 else ""
+
 def get_rpaths(p: Path):
     out = subprocess.check_output(["otool", "-l", str(p)], text=True)
     rpaths, lines = [], out.splitlines()
@@ -330,6 +335,24 @@ for root_dir in [Path("/opt/homebrew/lib"), Path("/opt/homebrew/opt")]:
             for p in root_dir.glob("*/lib/*.dylib"):
                 hb_index.setdefault(p.name, p.resolve())
 
+# Map every alias/symlink dylib name -> real canonical filename in Contents/Frameworks
+# so every LC_LOAD_DYLIB matches target LC_ID_DYLIB byte-for-byte. Without this,
+# macOS dyld4 maps a second uninitialized copy of libwx_* when dlopen'ing *.kiface,
+# leaving wxThePrintPaperDatabase == NULL in _eeschema.kiface.
+canon_map = {}
+
+def refresh_fw_canon_map():
+    for entry in fw_dir.iterdir():
+        if entry.name.endswith(".dylib") or ".dylib" in entry.name:
+            try:
+                real = entry.resolve()
+                if real.is_file() and real.parent == fw_dir:
+                    canon_map[entry.name] = real.name
+            except Exception:
+                pass
+
+refresh_fw_canon_map()
+
 copied_count = 0
 for _round in range(15):
     added = 0
@@ -340,9 +363,6 @@ for _round in range(15):
             base = Path(dep).name
             if not base.endswith(".dylib"):
                 continue
-            dst = fw_dir / base
-            if dst.exists():
-                continue
             src = None
             if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/"):
                 cand = Path(dep)
@@ -350,23 +370,46 @@ for _round in range(15):
                     src = cand.resolve()
             elif dep.startswith("@loader_path/"):
                 rel_cand = m.parent / dep[len("@loader_path/"):]
-                if not rel_cand.exists() and base in hb_index:
-                    src = hb_index[base]
+                if rel_cand.exists():
+                    real_rel = rel_cand.resolve()
+                    if real_rel.parent == fw_dir:
+                        canon_map[base] = real_rel.name
+                        continue
+                elif base in hb_index:
+                    src = hb_index[base].resolve()
             elif dep.startswith("@rpath/"):
+                fw_cand = fw_dir / base
+                if fw_cand.exists():
+                    real_fw = fw_cand.resolve()
+                    if real_fw.parent == fw_dir:
+                        canon_map[base] = real_fw.name
+                        continue
                 if base in hb_index:
-                    src = hb_index[base]
+                    src = hb_index[base].resolve()
             if src is not None and src.exists():
-                shutil.copy2(src, dst)
-                os.chmod(dst, 0o755)
-                added += 1
-                copied_count += 1
+                canon_name = src.name
+                canon_map[base] = canon_name
+                canon_map[canon_name] = canon_name
+                dst = fw_dir / canon_name
+                if not dst.exists():
+                    shutil.copy2(src, dst)
+                    os.chmod(dst, 0o755)
+                    added += 1
+                    copied_count += 1
+                if base != canon_name:
+                    alias_path = fw_dir / base
+                    if not alias_path.exists() and not alias_path.is_symlink():
+                        os.symlink(canon_name, alias_path)
     if added == 0:
         break
+
+refresh_fw_canon_map()
 
 all_machos = find_all_macho()
 print(f"[INFO] Relocating {len(all_machos)} Mach-O files (copied {copied_count} Homebrew dylibs)...")
 for m in all_machos:
     os.chmod(m, 0o755)
+    old_id = get_install_id(m)
     deps, rpaths = get_deps(m), get_rpaths(m)
     rel_fw = os.path.relpath(fw_dir, m.parent)
     desired_rpath = "@loader_path" if rel_fw == "." else f"@loader_path/{rel_fw}"
@@ -378,32 +421,74 @@ for m in all_machos:
         subprocess.run(["install_name_tool", "-add_rpath", desired_rpath, str(m)], check=False)
     if py_rpath not in rpaths and "Python.framework" not in str(m):
         subprocess.run(["install_name_tool", "-add_rpath", py_rpath, str(m)], check=False)
+    my_new_id = ""
     if m.suffix in (".dylib", ".so", ".kiface"):
-        subprocess.run(["install_name_tool", "-id", f"@rpath/{m.name}", str(m)], check=False)
+        my_new_id = f"@rpath/{m.name}"
+        subprocess.run(["install_name_tool", "-id", my_new_id, str(m)], check=False)
     elif m.name == "Python" and "Python.framework" in str(m):
         idx = str(m).find("Python.framework")
-        subprocess.run(["install_name_tool", "-id", f"@rpath/{str(m)[idx:]}", str(m)], check=False)
+        my_new_id = f"@rpath/{str(m)[idx:]}"
+        subprocess.run(["install_name_tool", "-id", my_new_id, str(m)], check=False)
     changes = []
-    for dep in deps:
-        if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("/Users/"):
-            new_dep = ("@rpath/" + dep[dep.find("Python.framework"):]) if "Python.framework" in dep else f"@rpath/{Path(dep).name}"
-            if dep != new_dep:
-                changes.extend(["-change", dep, new_dep])
+    seen_deps = set()
+    for idx_d, dep in enumerate(deps):
+        if idx_d == 0 and old_id and dep == old_id:
+            continue
+        if dep in seen_deps:
+            continue
+        seen_deps.add(dep)
+        if dep.startswith("/System/") or dep.startswith("/usr/lib/"):
+            continue
+        if "Python.framework" in str(m) and dep.startswith("@loader_path/"):
+            continue
+        new_dep = None
+        if "Python.framework" in dep:
+            if dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("/Users/"):
+                new_dep = "@rpath/" + dep[dep.find("Python.framework"):]
+        else:
+            dep_base = Path(dep).name
+            canon_name = canon_map.get(dep_base, dep_base)
+            target_file = fw_dir / canon_name
+            if target_file.is_file() and not target_file.is_symlink():
+                new_dep = f"@rpath/{canon_name}"
+            elif dep.startswith("/opt/homebrew/") or dep.startswith("/usr/local/") or dep.startswith("/Users/"):
+                new_dep = f"@rpath/{canon_name}"
+        if new_dep and dep != new_dep and new_dep != my_new_id:
+            changes.extend(["-change", dep, new_dep])
     if changes:
         subprocess.run(["install_name_tool", *changes, str(m)], check=True)
 
 bad = []
+mismatched_ids = []
+fw_ids = {}
+for entry in fw_dir.iterdir():
+    if is_macho(entry):
+        fw_ids[entry.name] = get_install_id(entry)
+
 for m in all_machos:
-    for dep in get_deps(m):
+    m_id = get_install_id(m)
+    for idx_d, dep in enumerate(get_deps(m)):
+        if idx_d == 0 and m_id and dep == m_id:
+            continue
         if "/opt/homebrew/" in dep or "/usr/local/" in dep or "/Users/" in dep:
             bad.append((str(m.relative_to(app_dir)), dep))
+        if dep.startswith("@rpath/") and "Python.framework" not in dep:
+            ref_name = dep[len("@rpath/"):]
+            ref_path = fw_dir / ref_name
+            if ref_path.is_symlink():
+                mismatched_ids.append((str(m.relative_to(app_dir)), dep, f"SYMLINK->{ref_path.resolve().name}"))
+            elif ref_name in fw_ids and fw_ids[ref_name] != dep:
+                mismatched_ids.append((str(m.relative_to(app_dir)), dep, f"ID={fw_ids[ref_name]}"))
     for rp in get_rpaths(m):
         if "/opt/homebrew" in rp or "/usr/local" in rp or "/Users/" in rp:
             bad.append((str(m.relative_to(app_dir)), f"RPATH:{rp}"))
 if bad:
     print("[FAIL] Remaining absolute paths:", bad[:20])
     sys.exit(1)
-print("[OK] Verified ZERO external Homebrew/user paths across all Mach-O files.")
+if mismatched_ids:
+    print("[FAIL] Symlink or LC_ID_DYLIB mismatched @rpath refs:", mismatched_ids[:20])
+    sys.exit(1)
+print("[OK] Verified ZERO external Homebrew/user paths and 100% canonical LC_LOAD_DYLIB == LC_ID_DYLIB match across all Mach-O files.")
 PY
 
 # Rewrite Contents/MacOS executables to fresh non-cloned inodes and strip any stale
