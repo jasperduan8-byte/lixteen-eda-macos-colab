@@ -132,6 +132,17 @@ export PATH="${GETTEXT_PREFIX}/bin:${PY_FW}/Versions/${PY_VER}/bin:${BREW_PREFIX
 export PKG_CONFIG_PATH="${NGSPICE_PREFIX}/lib/pkgconfig:${ICU_PREFIX}/lib/pkgconfig:${BREW_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
 PREFIX_PATHS="${BREW_PREFIX};${OCC_PREFIX};${NGSPICE_PREFIX};${GETTEXT_PREFIX};${ICU_PREFIX};${WX_PREFIX};$(brew --prefix protobuf);$(brew --prefix abseil);$(brew --prefix unixodbc)"
+APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/Lixteen_Eda_Public/VERSION" 2>/dev/null || echo "1.1.0")"
+
+IPC_API_FLAG="OFF"
+if [ "${LIXTEEN_ENABLE_KICAD_IPC_API:-0}" = "1" ]; then
+  IPC_API_FLAG="ON"
+elif command -v pkg-config >/dev/null 2>&1 && pkg-config --exists nng; then
+  NNG_VER="$(pkg-config --modversion nng 2>/dev/null || echo "2.0")"
+  if [[ "${NNG_VER}" == 1.* ]]; then
+    IPC_API_FLAG="ON"
+  fi
+fi
 
 if [ "${FAST_MODE}" -eq 0 ] || [ ! -f "${REPO_ROOT}/build-gui/build.ninja" ]; then
   cmake -S "${REPO_ROOT}/Lixteen_Eda_Public/engine/kicad" \
@@ -154,12 +165,13 @@ if [ "${FAST_MODE}" -eq 0 ] || [ ! -f "${REPO_ROOT}/build-gui/build.ninja" ]; th
         -DOCC_INCLUDE_DIR="${OCC_PREFIX}/include/opencascade" \
         -DOCC_LIBRARY_DIR="${OCC_PREFIX}/lib" \
         -DwxWidgets_CONFIG_EXECUTABLE="${WX_PREFIX}/bin/wx-config" \
+        -DKICAD_VERSION_EXTRA="Lixteen-${APP_VERSION}" \
         -DKICAD_BUILD_QA_TESTS=OFF \
         -DKICAD_INSTALL_DEMOS=OFF \
         -DKICAD_SCRIPTING_WXPYTHON=OFF \
         -DKICAD_USE_SENTRY=OFF \
         -DKICAD_UPDATE_CHECK=OFF \
-        -DKICAD_IPC_API=OFF \
+        -DKICAD_IPC_API="${IPC_API_FLAG}" \
         -DKICAD_BUILD_I18N=ON \
         -DKICAD_APPLE_MAKE_RELOCATEABLE_BUNDLE=OFF \
         -DKICAD_OSX_CODESIGN=OFF
@@ -212,12 +224,38 @@ if [ -d "${REPO_ROOT}/Lixteen_Eda_Public/assets/brand" ]; then
   mkdir -p "${APP_DIR}/Contents/SharedSupport/brand"
   cp -R "${REPO_ROOT}/Lixteen_Eda_Public/assets/brand/"* "${APP_DIR}/Contents/SharedSupport/brand/"
 fi
+if [ -d "${REPO_ROOT}/Lixteen_Eda_Public/assets/help" ]; then
+  mkdir -p "${APP_DIR}/Contents/SharedSupport/help"
+  cp -R "${REPO_ROOT}/Lixteen_Eda_Public/assets/help/"* "${APP_DIR}/Contents/SharedSupport/help/"
+fi
+if [ -d "${REPO_ROOT}/Lixteen_Eda_Public/assets/prompts" ]; then
+  mkdir -p "${APP_DIR}/Contents/SharedSupport/prompts"
+  cp -R "${REPO_ROOT}/Lixteen_Eda_Public/assets/prompts/"* "${APP_DIR}/Contents/SharedSupport/prompts/"
+fi
+
+BUILD_GIT_SHA="$(git -C "${REPO_ROOT}" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+BUILD_UTC_ISO="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+HOTFIX_REV="${LIXTEEN_HOTFIX_REV:-0}"
+mkdir -p "${APP_DIR}/Contents/SharedSupport"
+cat > "${APP_DIR}/Contents/SharedSupport/BUILD_MANIFEST.json" <<EOF
+{
+  "app": "ViaLeap (Lixteen EDA)",
+  "version": "${APP_VERSION}",
+  "hotfix_rev": ${HOTFIX_REV},
+  "platform": "macos-arm64",
+  "git_sha": "${BUILD_GIT_SHA}",
+  "built_at_utc": "${BUILD_UTC_ISO}"
+}
+EOF
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleName ViaLeap" "${APP_DIR}/Contents/Info.plist" || true
 /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string ViaLeap" "${APP_DIR}/Contents/Info.plist" 2>/dev/null || \
   /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName ViaLeap" "${APP_DIR}/Contents/Info.plist" || true
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.1.0" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${APP_VERSION}" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${APP_VERSION}" "${APP_DIR}/Contents/Info.plist" || true
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.lixteen.eda" "${APP_DIR}/Contents/Info.plist" || true
+/usr/libexec/PlistBuddy -c "Add :NSHumanReadableCopyright string 'Copyright © Lixteen EDA. All rights reserved.'" "${APP_DIR}/Contents/Info.plist" 2>/dev/null || \
+  /usr/libexec/PlistBuddy -c "Set :NSHumanReadableCopyright 'Copyright © Lixteen EDA. All rights reserved.'" "${APP_DIR}/Contents/Info.plist" || true
 
 if [ -f "${REPO_ROOT}/Lixteen_Eda_Public/assets/icons/lixteen_app.ico" ]; then
   rm -rf "${REPO_ROOT}/tmp_icon.iconset" "${REPO_ROOT}/tmp_icon_base.png"
