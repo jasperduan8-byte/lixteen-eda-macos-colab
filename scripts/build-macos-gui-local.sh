@@ -41,8 +41,8 @@ else
   echo "=== [1/7] Skipping Homebrew Install (--fast mode) ==="
 fi
 
-UPSTREAM_COMMIT="eaae9bf1ea0f866184433725397bea7a183949fb"
-echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (ViaLeap v1.1.0 @ ${UPSTREAM_COMMIT:0:10}) + macOS Stability/Single-Window Patch ==="
+UPSTREAM_COMMIT="ff57584b5ee4e5491a5383a3fa13b9c2254162cb"
+echo "=== [2/7] Preparing Upstream Lixteen_Eda_Public (ViaLeap v1.1.2 @ ${UPSTREAM_COMMIT:0:10}) + macOS Stability/Single-Window Patch ==="
 if [ ! -d "${REPO_ROOT}/Lixteen_Eda_Public/.git" ]; then
   git init "${REPO_ROOT}/Lixteen_Eda_Public"
   git -C "${REPO_ROOT}/Lixteen_Eda_Public" remote add origin https://github.com/lsl116-lsl/Lixteen_Eda_Public.git
@@ -132,7 +132,7 @@ export PATH="${GETTEXT_PREFIX}/bin:${PY_FW}/Versions/${PY_VER}/bin:${BREW_PREFIX
 export PKG_CONFIG_PATH="${NGSPICE_PREFIX}/lib/pkgconfig:${ICU_PREFIX}/lib/pkgconfig:${BREW_PREFIX}/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
 PREFIX_PATHS="${BREW_PREFIX};${OCC_PREFIX};${NGSPICE_PREFIX};${GETTEXT_PREFIX};${ICU_PREFIX};${WX_PREFIX};$(brew --prefix protobuf);$(brew --prefix abseil);$(brew --prefix unixodbc)"
-APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/Lixteen_Eda_Public/VERSION" 2>/dev/null || echo "1.1.0")"
+APP_VERSION="$(tr -d '[:space:]' < "${REPO_ROOT}/Lixteen_Eda_Public/VERSION" 2>/dev/null || echo "1.1.2")"
 
 IPC_API_FLAG="OFF"
 if [ "${LIXTEEN_ENABLE_KICAD_IPC_API:-0}" = "1" ]; then
@@ -561,14 +561,14 @@ if [ -x "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" ]; the
   LIXTEEN_CRED_FILE=/tmp/lixteen_local_smoke_cred.json "/Applications/Lixteen-EDA.app/Contents/MacOS/lixteen-mcp-server" --self-test
 fi
 
-DMG_OUT="${REPO_ROOT}/ViaLeap-v1.1.0-macOS-arm64.dmg"
+DMG_OUT="${REPO_ROOT}/ViaLeap-v${APP_VERSION}-macOS-arm64.dmg"
 if [ "${FAST_MODE}" -eq 0 ]; then
   DMG_STAGE="${REPO_ROOT}/dmg-stage"
   rm -rf "${DMG_STAGE}" "${DMG_OUT}"
   mkdir -p "${DMG_STAGE}"
   ditto "/Applications/Lixteen-EDA.app" "${DMG_STAGE}/Lixteen-EDA.app"
   ln -s /Applications "${DMG_STAGE}/Applications"
-  hdiutil create -volname "ViaLeap 1.1.0" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
+  hdiutil create -volname "ViaLeap ${APP_VERSION}" -srcfolder "${DMG_STAGE}" -ov -format UDZO "${DMG_OUT}"
   shasum -a 256 "${DMG_OUT}" > "${DMG_OUT}.sha256"
 else
   echo "[INFO] Skipping DMG compression in --fast mode (run without --fast to package .dmg)."

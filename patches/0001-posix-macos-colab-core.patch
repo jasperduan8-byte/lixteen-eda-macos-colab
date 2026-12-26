@@ -1,3 +1,21 @@
+diff --git a/assets/help/rules/desktop.js b/assets/help/rules/desktop.js
+index 8c2bd13d..9ea3aedf 100644
+--- a/assets/help/rules/desktop.js
++++ b/assets/help/rules/desktop.js
+@@ -79,7 +79,12 @@ function diffGeometry(a,b){
+     return JSON.stringify(a.rows)!==JSON.stringify(b.rows)||JSON.stringify(a.mask)!==JSON.stringify(b.mask);
+ }
+ function send(action,data={}) {
+-    window.viaRules.postMessage(JSON.stringify({action,...data}));
++    const payload = JSON.stringify({action,...data});
++    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.viaRules) {
++        window.webkit.messageHandlers.viaRules.postMessage(payload);
++    } else {
++        window.viaRules.postMessage(payload);
++    }
+ }
+ let resolveCatalog;
+ function catalogDone(value){ if(resolveCatalog) resolveCatalog(value);resolveCatalog=null }
 diff --git a/engine/kicad/CMakeLists.txt b/engine/kicad/CMakeLists.txt
 index a204978a..22525d43 100644
 --- a/engine/kicad/CMakeLists.txt
@@ -1010,10 +1028,18 @@ index 00000000..1b905ae6
 +
 +#endif // PADS_BINARY_UTILS_H_
 diff --git a/engine/kicad/common/io/pads/pads_common.cpp b/engine/kicad/common/io/pads/pads_common.cpp
-index 2d6cfbb6..b72ab9b2 100644
+index 2f13e490..b72ab9b2 100644
 --- a/engine/kicad/common/io/pads/pads_common.cpp
 +++ b/engine/kicad/common/io/pads/pads_common.cpp
-@@ -24,6 +24,9 @@
+@@ -17,7 +17,6 @@
+  * with this program.  If not, see <http://www.gnu.org/licenses/>.
+  */
+ 
+-#include <filesystem>
+ #include <io/pads/pads_common.h>
+ 
+ #include <cstdint>
+@@ -25,6 +24,9 @@
  #include <iomanip>
  #include <fstream>
  #include <exception>
@@ -1023,16 +1049,22 @@ index 2d6cfbb6..b72ab9b2 100644
  
  
  #include <cstddef>
-@@ -105,11 +108,42 @@ KIID GenerateDeterministicUuid( const std::string& aIdentifier )
+@@ -106,31 +108,51 @@ KIID GenerateDeterministicUuid( const std::string& aIdentifier )
  
  PADS_FILE_TYPE DetectPadsFileType( const wxString& aFilePath )
  {
--    std::ifstream file( aFilePath.fn_str() );
+-    std::ifstream file( std::filesystem::u8path( aFilePath.ToStdString( wxConvUTF8 ) ),
+-                        std::ios::binary );
+-    char prefix[128]{};
+-    file.read( prefix, sizeof( prefix ) );
+-    const std::string line( prefix, static_cast<size_t>( file.gcount() ) );
+-    if( line.size() < 4 )
 +    std::ifstream file( aFilePath.fn_str(), std::ios::binary );
- 
-     if( !file.is_open() )
++
++    if( !file.is_open() )
          return PADS_FILE_TYPE::UNKNOWN;
- 
+-    if( line[0] == 0 && static_cast<unsigned char>( line[1] ) == 0xff && line[3] == 0x20 )
++
 +    // Check PADS binary SDB headers (0x00 0xFF = Layout PCB, 0x00 0xFE = Logic Schematic)
 +    // and verify the fixed 38-byte footer GUID in the trailing 42 bytes.
 +    char hdr[4] = {};
@@ -1041,7 +1073,16 @@ index 2d6cfbb6..b72ab9b2 100644
 +    if( file.gcount() >= 4 && static_cast<unsigned char>( hdr[0] ) == 0x00
 +        && ( static_cast<unsigned char>( hdr[1] ) == 0xFF
 +             || static_cast<unsigned char>( hdr[1] ) == 0xFE ) )
-+    {
+     {
+-        if( line[2] != 0x21 && line[2] != 0x25 && line[2] != 0x26 && line[2] != 0x27 )
+-            return PADS_FILE_TYPE::UNKNOWN;
+-        file.clear();
+-        file.seekg( -42, std::ios::end );
+-        char guid[38]{};
+-        file.read( guid, sizeof( guid ) );
+-        if( file && std::string( guid, sizeof( guid ) ) == "{2FE18320-6448-11d1-A412-000000000000}" )
+-            return PADS_FILE_TYPE::PCB_BINARY;
+-        return PADS_FILE_TYPE::UNKNOWN;
 +        const bool isPcb = ( static_cast<unsigned char>( hdr[1] ) == 0xFF );
 +        file.seekg( 0, std::ios::end );
 +        const std::streamoff fileSize = file.tellg();
@@ -1059,15 +1100,26 @@ index 2d6cfbb6..b72ab9b2 100644
 +            if( !isPcb && tail.find( "{F4997D70-AF8A-11D0-A373-000000000000}" ) != std::string::npos )
 +                return PADS_FILE_TYPE::SCHEMATIC_BINARY;
 +        }
-+    }
-+
+     }
+ 
 +    file.clear();
 +    file.seekg( 0, std::ios::beg );
 +
-     std::string line;
++    std::string line;
++
++    if( !std::getline( file, line ) )
++        return PADS_FILE_TYPE::UNKNOWN;
++
+     // PADS PowerPCB (PCB) files start with *PADS-POWERPCB or !PADS-POWERPCB,
+     // optionally followed by a version and code page suffix before the
+     // closing asterisk.
+-    if( line.rfind( "*PADS-PCB", 0 ) == 0 || line.rfind( "!PADS-PCB", 0 ) == 0
+-        || line.rfind( "*PADS-POWERPCB", 0 ) == 0
++    if( line.rfind( "*PADS-POWERPCB", 0 ) == 0
+         || line.rfind( "!PADS-POWERPCB", 0 ) == 0 )
+         return PADS_FILE_TYPE::PCB_ASCII;
  
-     if( !std::getline( file, line ) )
-@@ -159,10 +193,15 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
+@@ -171,10 +193,15 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
      if( sourceType == PADS_FILE_TYPE::UNKNOWN )
          return result;
  
@@ -1077,7 +1129,7 @@ index 2d6cfbb6..b72ab9b2 100644
 +                               || sourceType == PADS_FILE_TYPE::SCHEMATIC_BINARY );
 +
      // Set the source file in the appropriate field
--    if( sourceType == PADS_FILE_TYPE::PCB_ASCII )
+-    if( ( sourceType == PADS_FILE_TYPE::PCB_ASCII || sourceType == PADS_FILE_TYPE::PCB_BINARY ) )
 +    if( sourceIsPcb )
          result.pcbFile = aFilePath;
 -    else if( sourceType == PADS_FILE_TYPE::SCHEMATIC_ASCII )
@@ -1085,19 +1137,19 @@ index 2d6cfbb6..b72ab9b2 100644
          result.schematicFile = aFilePath;
  
      wxString sourceDir = sourceFn.GetPath();
-@@ -175,8 +214,9 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
+@@ -187,8 +214,9 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
          return result;
  
      // Common PADS file extensions to check
 -    static const std::vector<wxString> extensions = { wxS( "asc" ), wxS( "ASC" ), wxS( "txt" ),
--                                                      wxS( "TXT" ) };
+-                                                      wxS( "TXT" ), wxS( "pcb" ), wxS( "PCB" ) };
 +    static const std::vector<wxString> extensions = { wxS( "pcb" ), wxS( "PCB" ), wxS( "sch" ),
 +                                                      wxS( "SCH" ), wxS( "asc" ), wxS( "ASC" ),
 +                                                      wxS( "txt" ), wxS( "TXT" ) };
  
      wxString filename;
      bool cont = dir.GetFirst( &filename );
-@@ -216,10 +256,13 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
+@@ -228,10 +256,13 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
          bool matchingBase = ( candidateFn.GetName() == sourceBase );
  
          PADS_FILE_TYPE candidateType = DetectPadsFileType( candidatePath );
@@ -1107,23 +1159,23 @@ index 2d6cfbb6..b72ab9b2 100644
 +                                          || candidateType == PADS_FILE_TYPE::SCHEMATIC_BINARY );
  
          // If we imported PCB, look for schematic
--        if( sourceType == PADS_FILE_TYPE::PCB_ASCII
+-        if( ( sourceType == PADS_FILE_TYPE::PCB_ASCII || sourceType == PADS_FILE_TYPE::PCB_BINARY )
 -            && candidateType == PADS_FILE_TYPE::SCHEMATIC_ASCII )
 +        if( sourceIsPcb && candidateIsSch )
          {
              if( matchingBase || result.schematicFile.IsEmpty() )
              {
-@@ -234,8 +277,7 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
+@@ -246,8 +277,7 @@ RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath )
              }
          }
          // If we imported schematic, look for PCB
 -        else if( sourceType == PADS_FILE_TYPE::SCHEMATIC_ASCII
--                 && candidateType == PADS_FILE_TYPE::PCB_ASCII )
+-                 && ( candidateType == PADS_FILE_TYPE::PCB_ASCII || candidateType == PADS_FILE_TYPE::PCB_BINARY ) )
 +        else if( sourceIsSch && candidateIsPcb )
          {
              if( matchingBase || result.pcbFile.IsEmpty() )
              {
-@@ -473,4 +515,59 @@ LINE_STYLE PadsLineStyleToKiCad( int aPadsStyle )
+@@ -485,4 +515,59 @@ LINE_STYLE PadsLineStyleToKiCad( int aPadsStyle )
      }
  }
  
@@ -1184,7 +1236,7 @@ index 2d6cfbb6..b72ab9b2 100644
 +
  } // namespace PADS_COMMON
 diff --git a/engine/kicad/common/io/pads/pads_common.h b/engine/kicad/common/io/pads/pads_common.h
-index 7b0382b7..07cee6be 100644
+index 4da0d1ff..07cee6be 100644
 --- a/engine/kicad/common/io/pads/pads_common.h
 +++ b/engine/kicad/common/io/pads/pads_common.h
 @@ -13,8 +13,8 @@
@@ -1198,7 +1250,7 @@ index 7b0382b7..07cee6be 100644
   */
  
  #ifndef PADS_COMMON_H
-@@ -23,56 +23,43 @@
+@@ -23,57 +23,43 @@
  #include <kiid.h>
  #include <string>
  
@@ -1246,6 +1298,7 @@ index 7b0382b7..07cee6be 100644
  enum class PADS_FILE_TYPE
  {
      UNKNOWN,
+-    PCB_BINARY,      ///< PADS Layout binary (.pcb)
 -    PCB_ASCII,       ///< PADS PowerPCB ASCII (.asc)
 -    SCHEMATIC_ASCII  ///< PADS Logic ASCII (.asc or .txt)
 +    PCB_ASCII,
@@ -1267,7 +1320,7 @@ index 7b0382b7..07cee6be 100644
  
      bool HasPcb() const { return !pcbFile.IsEmpty(); }
      bool HasSchematic() const { return !schematicFile.IsEmpty(); }
-@@ -82,24 +69,13 @@ struct RELATED_FILES
+@@ -83,24 +69,13 @@ struct RELATED_FILES
  
  /**
   * Detect the type of a PADS file by examining its header.
@@ -1294,7 +1347,7 @@ index 7b0382b7..07cee6be 100644
   */
  RELATED_FILES FindRelatedPadsFiles( const wxString& aFilePath );
  
-@@ -118,17 +94,9 @@ double ParseDouble( const std::string& aStr, double aDefault = 0.0,
+@@ -119,17 +94,9 @@ double ParseDouble( const std::string& aStr, double aDefault = 0.0,
                      const std::string& aContext = {} );
  
  /**
@@ -1315,7 +1368,7 @@ index 7b0382b7..07cee6be 100644
   */
  wxString ConvertInvertedNetName( const std::string& aNetName );
  
-@@ -151,6 +119,34 @@ wxString ConvertText( const std::string& aText );
+@@ -152,6 +119,34 @@ wxString ConvertText( const std::string& aText );
   */
  LINE_STYLE PadsLineStyleToKiCad( int aPadsStyle );
  
@@ -17878,7 +17931,7 @@ index b490f829..dd54d47e 100644
  
  
 diff --git a/engine/kicad/kicad/import_project.cpp b/engine/kicad/kicad/import_project.cpp
-index ccf2a48f..c2a2e55b 100644
+index c15589ed..c2a2e55b 100644
 --- a/engine/kicad/kicad/import_project.cpp
 +++ b/engine/kicad/kicad/import_project.cpp
 @@ -71,7 +71,7 @@ void KICAD_MANAGER_FRAME::ImportNonKiCadProject( const wxString& aWindowTitle,
@@ -17894,13 +17947,13 @@ index ccf2a48f..c2a2e55b 100644
      if( m_lixteenHost )
      {
          m_lixteenHost->PromptSmartImportFormat( wxString::FromUTF8(
--                "PADS / PADS Logic (*.asc;*.txt)|*.asc;*.txt|All files (*.*)|*.*" ) );
+-                "PADS / PADS Logic (*.asc;*.pcb;*.txt)|*.asc;*.pcb;*.txt|All files (*.*)|*.*" ) );
 +                "PADS / PADS Logic (*.pcb;*.sch;*.asc;*.txt)|*.pcb;*.sch;*.asc;*.txt|All files (*.*)|*.*" ) );
          return;
      }
  
      ImportNonKiCadProject( _( "Import PADS Project Files" ), FILEEXT::PADSProjectFilesWildcard(),
--                           { "asc", "txt" }, { "asc", "txt" }, SCH_IO_MGR::SCH_PADS,
+-                           { "asc", "txt" }, { "asc", "txt", "pcb" }, SCH_IO_MGR::SCH_PADS,
 +                           { "sch", "asc", "txt" }, { "pcb", "asc", "txt" }, SCH_IO_MGR::SCH_PADS,
                             PCB_IO_MGR::PADS );
  }
@@ -18172,7 +18225,7 @@ index 99bca648..8fedf59f 100644
  
      // Abort and synchronously join any in-progress background preload workers, since they touch
 diff --git a/engine/kicad/kicad/project_tree_pane.cpp b/engine/kicad/kicad/project_tree_pane.cpp
-index 71490264..39261eab 100644
+index 9efe8e71..865882ca 100644
 --- a/engine/kicad/kicad/project_tree_pane.cpp
 +++ b/engine/kicad/kicad/project_tree_pane.cpp
 @@ -2175,7 +2175,13 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
@@ -18279,6 +18332,161 @@ index 88b82245..3a25803f 100644
  }
  
  
+diff --git a/engine/kicad/pcbnew/dialogs/vialeap_board_rules.inc b/engine/kicad/pcbnew/dialogs/vialeap_board_rules.inc
+index a37ad60d..ffc40700 100644
+--- a/engine/kicad/pcbnew/dialogs/vialeap_board_rules.inc
++++ b/engine/kicad/pcbnew/dialogs/vialeap_board_rules.inc
+@@ -17,6 +17,11 @@
+ #ifdef __WXMSW__
+ #include <winhttp.h>
+ #pragma comment(lib,"winhttp.lib")
++#elif defined( __has_include )
++#if __has_include( <curl/curl.h> )
++#include <curl/curl.h>
++#define VL_RULES_HAS_CURL 1
++#endif
+ #endif
+ 
+ namespace vl_rules
+@@ -413,6 +418,7 @@ static void apply( PCB_EDIT_FRAME& frame, const Json& msg, const Text& original
+ // Only this fixed public catalog endpoint can be queried. No board bytes leave the process.
+ static Text downloadCatalog()
+ {
++    Text result;
+ #ifdef __WXMSW__
+     struct Handle
+     {
+@@ -431,11 +437,45 @@ static Text downloadCatalog()
+     char query[]="{}";
+     if(!request.h || !WinHttpSendRequest(request.h,L"Content-Type: application/json\r\nAccept: application/json\r\n",DWORD(-1),query,2,2,0)
+         || !WinHttpReceiveResponse(request.h,nullptr)) return {};
+-    Text result;
+     char buf[32768];
+     DWORD len=0;
+     while(WinHttpReadData(request.h,buf,sizeof(buf),&len) && len && result.size()<16777216)
+         result.append(buf,len);
++#elif defined( VL_RULES_HAS_CURL )
++    CURL* curl = ::curl_easy_init();
++    if( !curl ) return {};
++    struct curl_slist* headers = nullptr;
++    headers = ::curl_slist_append( headers, "Content-Type: application/json" );
++    headers = ::curl_slist_append( headers, "Accept: application/json" );
++    auto writeCb = +[]( char* ptr, size_t size, size_t nmemb, void* ud ) -> size_t {
++        const size_t total = size * nmemb;
++        auto* out = static_cast<Text*>( ud );
++        if( !out || out->size() + total > 16777216 )
++            return 0;
++        out->append( ptr, total );
++        return total;
++    };
++    ::curl_easy_setopt( curl, CURLOPT_URL,
++                        "https://cart.jlcpcb.com/api/overseas-shop-cart/v1/shoppingCart/getImpedanceTemplateSettings" );
++    ::curl_easy_setopt( curl, CURLOPT_USERAGENT, "ViaLeap stackup" );
++    ::curl_easy_setopt( curl, CURLOPT_HTTPHEADER, headers );
++    ::curl_easy_setopt( curl, CURLOPT_POST, 1L );
++    ::curl_easy_setopt( curl, CURLOPT_POSTFIELDS, "{}" );
++    ::curl_easy_setopt( curl, CURLOPT_POSTFIELDSIZE, 2L );
++    ::curl_easy_setopt( curl, CURLOPT_ACCEPT_ENCODING, "" );
++    ::curl_easy_setopt( curl, CURLOPT_WRITEFUNCTION, writeCb );
++    ::curl_easy_setopt( curl, CURLOPT_WRITEDATA, &result );
++    ::curl_easy_setopt( curl, CURLOPT_CONNECTTIMEOUT, 6L );
++    ::curl_easy_setopt( curl, CURLOPT_TIMEOUT, 14L );
++    ::curl_easy_setopt( curl, CURLOPT_NOSIGNAL, 1L );
++    const CURLcode cc = ::curl_easy_perform( curl );
++    ::curl_slist_free_all( headers );
++    ::curl_easy_cleanup( curl );
++    if( cc != CURLE_OK )
++        return {};
++#endif
++    if( result.empty() )
++        return {};
+     auto reply=Json::parse(result,nullptr,false);
+     if(!reply.is_discarded() && reply.is_object() && reply.contains("data") && reply["data"].is_array())
+     {
+@@ -450,17 +490,40 @@ static Text downloadCatalog()
+         reply["coverage"]="catalog";
+         return reply.dump();
+     }
+-#endif
+     return {};
+ }
+ 
+ static int show( PCB_EDIT_FRAME& frame, wxWindow* parent, const wxString& initialPage )
+ {
++#ifdef __WXMSW__
++    const wxString backend = wxASCII_STR( wxWebViewBackendEdge );
++#elif defined( __WXOSX__ )
++    const wxString backend = wxASCII_STR( wxWebViewBackendWebKit );
++#else
++    const wxString backend = wxASCII_STR( wxWebViewBackendDefault );
++#endif
+     if( frame.Prj().IsNullProject() || !frame.Prj().GetProjectFile().NetSettings()
+-        || !wxWebView::IsBackendAvailable(wxWebViewBackendEdge) )
++        || !wxWebView::IsBackendAvailable( backend ) )
+         return wxID_MORE;
++#ifdef __WXMSW__
+     Path root=Path(wxStandardPaths::Get().GetExecutablePath().ToStdWstring()).parent_path().parent_path();
+-    const auto dir=root/"share"/"kicad"/"help"/"rules";
++#else
++    Path root=Path(wxStandardPaths::Get().GetExecutablePath().ToStdString(wxConvUTF8)).parent_path().parent_path();
++#endif
++    Path dir;
++    for( const Path& cand : { root / "share" / "kicad" / "help" / "rules",
++                              root / "SharedSupport" / "help" / "rules",
++                              root / "Resources" / "help" / "rules" } )
++    {
++        std::error_code ec;
++        if( std::filesystem::is_regular_file( cand / "index.html", ec ) && !ec )
++        {
++            dir = cand;
++            break;
++        }
++    }
++    if( dir.empty() )
++        return wxID_MORE;
+     Text html=read(dir/"index.html");
+     if( html.empty() )
+         return wxID_MORE;
+@@ -468,7 +531,11 @@ static int show( PCB_EDIT_FRAME& frame, wxWindow* parent, const wxString& initia
+     auto codePos=html.find("/*DESKTOP_JS*/");
+     require( codePos!=Text::npos, "缺少规则适配器。" );
+     html.replace(codePos,14,read(dir/"desktop.js"));
++#ifdef __WXMSW__
+     auto original=read(Path(frame.GetDesignRulesPath().ToStdWstring()));
++#else
++    auto original=read(Path(frame.GetDesignRulesPath().ToStdString(wxConvUTF8)));
++#endif
+     auto input=snapshot(frame,original);
+     input["page"]=utf(initialPage);
+     auto slot=html.find("/*BOARD_INPUT*/");
+@@ -480,7 +547,7 @@ static int show( PCB_EDIT_FRAME& frame, wxWindow* parent, const wxString& initia
+     wxDialog dialog(parent?parent:&frame,wxID_ANY,wxS("PCB 设计规则与板级设置"),
+                     wxDefaultPosition,wxDefaultSize,wxDEFAULT_DIALOG_STYLE|wxRESIZE_BORDER|wxMAXIMIZE_BOX);
+     auto* sizer=new wxBoxSizer(wxVERTICAL);
+-    auto* view=wxWebView::New(&dialog,wxID_ANY,"about:blank",wxDefaultPosition,wxDefaultSize,wxWebViewBackendEdge);
++    auto* view=wxWebView::New(&dialog,wxID_ANY,"about:blank",wxDefaultPosition,wxDefaultSize,backend);
+     if(!view)
+     {
+         delete sizer;
+@@ -548,6 +615,7 @@ static int show( PCB_EDIT_FRAME& frame, wxWindow* parent, const wxString& initia
+         catch(...){reason="未能应用规则，请核对工程文件。";}
+         view->RunScriptAsync(wxs("saveFailed("+Json(reason).dump()+")"));
+     });
++#ifdef __WXMSW__
+     view->Bind(wxEVT_WEBVIEW_CREATED,[&](wxWebViewEvent&){
+         view->AddScriptMessageHandler("viaRules");
+     });
+@@ -557,6 +625,10 @@ static int show( PCB_EDIT_FRAME& frame, wxWindow* parent, const wxString& initia
+         loaded=true;
+         view->RunScriptAsync(wxs("document.open();document.write("+Json(html).dump()+");document.close()"));
+     });
++#else
++    view->AddScriptMessageHandler("viaRules");
++    view->SetPage(wxs(html), "about:blank");
++#endif
+     guard.StartOnce(13000);
+     return dialog.ShowModal();
+ }
 diff --git a/engine/kicad/pcbnew/files.cpp b/engine/kicad/pcbnew/files.cpp
 index 38b00643..07518f39 100644
 --- a/engine/kicad/pcbnew/files.cpp
@@ -18291,6 +18499,32 @@ index 38b00643..07518f39 100644
          return OpenProjectFiles( std::vector<wxString>( 1, aFileName ), KICTL_NONKICAD_ONLY | KICTL_IMPORT_LIB );
  
      default:
+diff --git a/engine/kicad/pcbnew/lixteen/pcb_mail_dispatch.cpp b/engine/kicad/pcbnew/lixteen/pcb_mail_dispatch.cpp
+index a951c24d..0aa0fa2a 100644
+--- a/engine/kicad/pcbnew/lixteen/pcb_mail_dispatch.cpp
++++ b/engine/kicad/pcbnew/lixteen/pcb_mail_dispatch.cpp
+@@ -447,10 +447,20 @@ void PCB_EDIT_FRAME::lixteenHandleRunCheckMail( std::string& payload )
+             record["run_ms"] = std::chrono::duration_cast<std::chrono::milliseconds>(
+                     std::chrono::system_clock::now().time_since_epoch() ).count();
+             std::error_code ec;
++#ifdef _WIN32
+             const std::filesystem::path rules( GetDesignRulesPath().ToStdWstring() );
++#else
++            const std::filesystem::path rules( GetDesignRulesPath().ToStdString( wxConvUTF8 ) );
++#endif
+             const auto stamp = std::filesystem::last_write_time( rules, ec );
++            const std::int64_t rulesRev =
++                    ec ? 0LL
++                       : static_cast<std::int64_t>(
++                                 std::chrono::duration_cast<std::chrono::nanoseconds>(
++                                         stamp.time_since_epoch() )
++                                         .count() );
+             record["rules_path"] = GetDesignRulesPath().ToStdString( wxConvUTF8 );
+-            record["rules_revision"] = ec ? 0 : stamp.time_since_epoch().count();
++            record["rules_revision"] = rulesRev;
+             payload += lixteen::pcb::kDrcRecordPrefix + record.dump() + "\n";
+         }
+         break;
 diff --git a/engine/kicad/pcbnew/lixteen/pcb_mail_docs_export.cpp b/engine/kicad/pcbnew/lixteen/pcb_mail_docs_export.cpp
 index 1c180a2b..7c8c5778 100644
 --- a/engine/kicad/pcbnew/lixteen/pcb_mail_docs_export.cpp
@@ -18548,10 +18782,10 @@ index 8a343a12..ff0500ac 100644
  #endif
  
 diff --git a/engine/kicad/pcbnew/pcb_io/pads/CMakeLists.txt b/engine/kicad/pcbnew/pcb_io/pads/CMakeLists.txt
-index 2edaa2c1..9bc6bac9 100644
+index 78741056..9bc6bac9 100644
 --- a/engine/kicad/pcbnew/pcb_io/pads/CMakeLists.txt
 +++ b/engine/kicad/pcbnew/pcb_io/pads/CMakeLists.txt
-@@ -2,9 +2,13 @@
+@@ -2,11 +2,13 @@
  # Sources for the pcbnew PLUGIN called PADS_PLUGIN
  
  set( PADS2PCBNEW_SRCS
@@ -18559,6 +18793,8 @@ index 2edaa2c1..9bc6bac9 100644
 +    pads_sdb.cpp
      pads_layer_mapper.cpp
      pads_parser.cpp
+-    pads_binary_parser.cpp
+-    pcb_io_pads_binary.cpp
 +    pads_pcb_converter.cpp
      pcb_io_pads.cpp
 +    pcb_io_pads_binary.cpp
@@ -18566,10 +18802,10 @@ index 2edaa2c1..9bc6bac9 100644
  
  add_library( pads2pcbnew STATIC ${PADS2PCBNEW_SRCS} )
 diff --git a/engine/kicad/pcbnew/pcb_io/pads/pads_binary_parser.cpp b/engine/kicad/pcbnew/pcb_io/pads/pads_binary_parser.cpp
-index ce85389e..4158a471 100644
+index e963aebb..4158a471 100644
 --- a/engine/kicad/pcbnew/pcb_io/pads/pads_binary_parser.cpp
 +++ b/engine/kicad/pcbnew/pcb_io/pads/pads_binary_parser.cpp
-@@ -14,316 +14,287 @@
+@@ -14,311 +14,287 @@
   * GNU General Public License for more details.
   *
   * You should have received a copy of the GNU General Public License
@@ -18581,6 +18817,8 @@ index ce85389e..4158a471 100644
 + * along with this program.  If not, see <https://www.gnu.org/licenses/>.
   */
  
+-#include <filesystem>
+-#include <io/pads/pads_common.h>
  #include "pads_binary_parser.h"
  
  #include <algorithm>
@@ -18635,24 +18873,7 @@ index ce85389e..4158a471 100644
 +// and new dialects carry the same geometry fields at different offsets.
 +struct PADSTACK_LAYOUT
  {
--    std::ifstream file( aFileName.fn_str(), std::ios::binary );
--
--    if( !file.is_open() )
--        return false;
--
--    uint8_t header[4];
--    file.read( reinterpret_cast<char*>( header ), 4 );
--
--    if( file.gcount() < 4 )
--        return false;
--
--    // Magic bytes: 0x00 0xFF
--    if( header[0] != 0x00 || header[1] != 0xFF )
--        return false;
--
--    uint16_t version = static_cast<uint16_t>( header[2] ) | ( static_cast<uint16_t>( header[3] ) << 8 );
--
--    return version == 0x2021 || version == 0x2025 || version == 0x2026 || version == 0x2027;
+-    return PADS_COMMON::DetectPadsFileType( aFileName ) == PADS_COMMON::PADS_FILE_TYPE::PCB_BINARY;
 -}
 +    int padWidthOff = 0;
 +    int drillOff = 0;
@@ -18671,13 +18892,16 @@ index ce85389e..4158a471 100644
 -void BINARY_PARSER::Parse( const wxString& aFileName )
 +static const PADSTACK_LAYOUT& padstackLayout( uint16_t aVersion )
  {
--    std::ifstream file( aFileName.fn_str(), std::ios::binary | std::ios::ate );
+-    std::ifstream file( std::filesystem::u8path( aFileName.ToStdString( wxConvUTF8 ) ), std::ios::binary | std::ios::ate );
 -
 -    if( !file.is_open() )
 -        THROW_IO_ERROR( "Cannot open file" );
 -
 -    std::streamsize fileSize = file.tellg();
 -    file.seekg( 0, std::ios::beg );
+-
+-    if( fileSize < HEADER_SIZE + FOOTER_SIZE || fileSize > UINT32_MAX )
+-        THROW_IO_ERROR( "Invalid PADS binary file size" );
 -
 -    m_data.resize( static_cast<size_t>( fileSize ) );
 -    file.read( reinterpret_cast<char*>( m_data.data() ), fileSize );
@@ -18691,8 +18915,13 @@ index ce85389e..4158a471 100644
 -    parseBoardSetup();
 -    parseStringPool();
 -    parseMetadataRegion();
--    parsePartPlacements();
--    parseSection19Parts();
+-    // Version 0x2021 does not yet have a decoded Y coordinate. Do not
+-    // manufacture a row of components at Y=0.
+-    if( !isOldFormat() )
+-    {
+-        parsePartPlacements();
+-        parseSection19Parts();
+-    }
 -    parsePadStacks();
 -    parsePartDecals();
 -    parseFootprintDefs();
@@ -18925,8 +19154,7 @@ index ce85389e..4158a471 100644
  
 -    if( sizeCheck != expected )
 -    {
--        wxLogWarning( "PADS binary footer size mismatch: stored=%u, expected=%u",
--                      sizeCheck, expected );
+-        THROW_IO_ERROR( "Invalid PADS binary footer size" );
 -    }
 +    fputs( fmt::format( "PROF {:<32} {:>8.1f} ms\n", aWhat, ms ).c_str(), stderr );
  }
@@ -18939,7 +19167,7 @@ index ce85389e..4158a471 100644
 -    size_t dirSize = static_cast<size_t>( m_numDirEntries ) * DIR_ENTRY_SIZE;
 +    std::vector<uint8_t> bytes;
  
--    if( dirStart + dirSize > m_data.size() )
+-    if( dirStart + dirSize > m_data.size() - FOOTER_SIZE )
 -        THROW_IO_ERROR( "File too small for section directory" );
 +    if( !PADS_IO::ReadFileToBuffer( aFileName, bytes ) )
 +        THROW_IO_ERROR( "Cannot open or read file" );
@@ -18983,48 +19211,50 @@ index ce85389e..4158a471 100644
 +    // Container state loads the version, origin and parameter block.
 +    KITIME( parseBoardSetup() );
  
--            dataOffset += entry.totalBytes;
--        }
+-            if( entry.totalBytes > m_data.size() - FOOTER_SIZE - dataOffset )
+-                THROW_IO_ERROR( "PADS binary section exceeds file size" );
 +    // Part placements and the part-cluster groups that reference them.
 +    KITIME( parsePartPlacements() );
 +    KITIME( parseClusters() );
  
--        m_dirEntries.push_back( entry );
--    }
--}
+-            dataOffset += entry.totalBytes;
+-        }
 +    // Padstacks and the decal / part-type tables that linkPartsToDecals joins at the end.
 +    KITIME( parsePadStacks() );
 +    KITIME( parseDecalNameTable() );
 +    KITIME( parsePartTypeTable() );
 +    KITIME( parsePartDecals() );
  
+-        m_dirEntries.push_back( entry );
+-    }
+-}
 +    // Sections 10 and 11 are circularly serialized fixed arrays. Reconstruct their direct
 +    // owner/piece links before any graphic decoder consumes them.
 +    KITIME( computeSec12CleanRows() );
 +    KITIME( buildOwnerRuns() );
  
++    KITIME( parseBoardOutlineDirect() );
++    KITIME( parseGraphicLines() );
+ 
 -const BINARY_PARSER::DirEntry* BINARY_PARSER::getSection( int aIndex ) const
 -{
 -    if( aIndex >= 0 && aIndex < static_cast<int>( m_dirEntries.size() ) )
 -        return &m_dirEntries[aIndex];
-+    KITIME( parseBoardOutlineDirect() );
-+    KITIME( parseGraphicLines() );
- 
--    return nullptr;
--}
 +    // Net names first; the net-class and diff-pair passes key off the net records they produce.
 +    KITIME( parseNetNames() );
 +    KITIME( parseNetClasses() );
 +    KITIME( parseDiffPairs() );
  
+-    return nullptr;
+-}
 +    KITIME( linkPartsToDecals() );
+ 
++    // Route-cell coordinate order is selected by each layer's serialized routing direction.
++    KITIME( parseLayerStackup() );
  
 -const uint8_t* BINARY_PARSER::sectionData( int aIndex ) const
 -{
 -    const DirEntry* entry = getSection( aIndex );
-+    // Route-cell coordinate order is selected by each layer's serialized routing direction.
-+    KITIME( parseLayerStackup() );
-+
 +    // Structural geometry.
 +    KITIME( parseTextRecords() );
 +    KITIME( parseRouteVertices() );
@@ -19078,7 +19308,7 @@ index ce85389e..4158a471 100644
  }
  
  
-@@ -338,1260 +309,3671 @@ double BINARY_PARSER::toBasicAngle( int32_t aRawAngle ) const
+@@ -333,1224 +309,3671 @@ double BINARY_PARSER::toBasicAngle( int32_t aRawAngle ) const
  
  void BINARY_PARSER::parseBoardSetup()
  {
@@ -19092,13 +19322,13 @@ index ce85389e..4158a471 100644
 -    if( !data || size < 160 )
 -        return;
 +    uint32_t headerBase = m_sdb.Coords().HeaderBase();
++
++    if( !m_cursor.InBounds( headerBase, 20 ) )
++        THROW_IO_ERROR( "Invalid PADS board-setup parameter extent" );
  
 -    // Board setup section contains u32 parameters at known offsets.
 -    // Index 4 holds the maximum layer count.
 -    uint32_t maxLayer = readU32( m_dirEntries[1].dataOffset + 4 * 4 );
-+    if( !m_cursor.InBounds( headerBase, 20 ) )
-+        THROW_IO_ERROR( "Invalid PADS board-setup parameter extent" );
-+
 +    // Word 4 of the fixed u32 parameter block is the maximum layer count.
 +    uint32_t maxLayer = m_sdb.RecordAt( headerBase ).U32( 16 );
  
@@ -19116,12 +19346,12 @@ index ce85389e..4158a471 100644
 -        m_originX = readI32( secBase + 60 );
 -        m_originY = readI32( secBase + 64 );
 -        m_originFound = true;
-+        THROW_IO_ERROR( "Invalid PADS maximum-layer field" );
- 
+-
 -        m_parameters.origin.x = static_cast<double>( m_originX );
 -        m_parameters.origin.y = static_cast<double>( m_originY );
 -    }
--
++        THROW_IO_ERROR( "Invalid PADS maximum-layer field" );
+ 
 -    // Binary coordinates are in BASIC units (1 BASIC = 1/38100 mil).
 -    // Set MILS for the display unit; actual coordinate handling uses BASIC mode
 -    // in the wrapper via SetBasicUnitsMode(true).
@@ -19172,30 +19402,16 @@ index ce85389e..4158a471 100644
 +    if( section->count == 0 )
          return;
  
--    bool isOld = isOldFormat();
--    uint32_t recSize = entry->perItem;
+-    const uint32_t recSize = entry->perItem;
+-    constexpr int nameOff = 44, xOff = 60, yOff = 64, angleOff = 68;
+-    if( recSize < angleOff + 4 )
+-        return;
 +    if( section->physicalCount != section->count || section->physicalOffset < LOGICAL_ROTATION
 +        || ( section->stride != 96 && section->stride != 112 ) )
 +        THROW_IO_ERROR( "Invalid PADS placement-controller framing" );
- 
--    // Field offsets differ between versions
--    int nameOff = 0, xOff = 0, yOff = 0, angleOff = 0;
++
 +    const size_t logicalBase = section->physicalOffset - LOGICAL_ROTATION;
- 
--    if( isOld )
--    {
--        nameOff = 76;
--        xOff = 92;
--        yOff = -1;
--        angleOff = 4;
--    }
--    else
--    {
--        nameOff = 44;
--        xOff = 60;
--        yOff = 64;
--        angleOff = 68;
--    }
++
 +    if( !m_cursor.InBounds( logicalBase, section->totalBytes + LOGICAL_ROTATION ) )
 +        THROW_IO_ERROR( "Invalid PADS placement-controller extent" );
  
@@ -19233,8 +19449,7 @@ index ce85389e..4158a471 100644
 +                m_partDecalIndex[m_parts.size()] = nextRecord.U32( 8 );
 +        }
  
--        // v0x2021 Y coordinate encoding is not yet solved. Use 0 as placeholder.
--        int32_t y = ( yOff >= 0 ) ? readI32( base + yOff ) : 0;
+-        int32_t y = readI32( base + yOff );
 -        int32_t angleRaw = readI32( base + angleOff );
 +        if( section->stride == 112 )
 +        {
@@ -19263,26 +19478,7 @@ index ce85389e..4158a471 100644
  {
 -    // Part records can be embedded in sections other than section 22.
 -    // Scan sections 19 (design_rules) and 21 (board_outline) for FEFF-delimited part records.
--    bool isOld = isOldFormat();
--    int nameOff = 0, xOff = 0, yOff = 0, angleOff = 0, feffOff = 0;
--
--    if( isOld )
--    {
--        nameOff = 76;
--        xOff = 92;
--        yOff = -1;
--        angleOff = 4;
--        feffOff = 28;
--    }
--    else
--    {
--        nameOff = 44;
--        xOff = 60;
--        yOff = 64;
--        angleOff = 68;
--        feffOff = 92;
--    }
--
+-    constexpr int nameOff = 44, xOff = 60, yOff = 64, angleOff = 68, feffOff = 92;
 -    int recSize = feffOff + 2;
 -
 -    std::set<std::string> existingRefs;
@@ -19344,7 +19540,7 @@ index ce85389e..4158a471 100644
 +    constexpr size_t SEC69_LEAD_IN = 12;
  
 -            int32_t x = readI32( base + xOff );
--            int32_t y = ( yOff >= 0 ) ? readI32( base + yOff ) : 0;
+-            int32_t y = readI32( base + yOff );
 -            int32_t angleRaw = readI32( base + angleOff );
 +    if( sec69Rec0 < SEC69_LEAD_IN || sec68->count > ( sec69Rec0 - SEC69_LEAD_IN ) / REC_SIZE )
 +        THROW_IO_ERROR( "Invalid PADS cluster-controller extent" );
@@ -19735,13 +19931,6 @@ index ce85389e..4158a471 100644
      }
  
 -    uint32_t recSize = entry->perItem;
--
--    // Build a map from footprint type name to decal name
--    std::map<std::string, std::string> fpTypeToDecal;
--
--    for( uint32_t i = 0; i < entry->count; ++i )
--    {
--        size_t off = static_cast<size_t>( i ) * recSize;
 +    // The table is section 14's own records, reached from the corrected payload offset, so no
 +    // header-size constant is needed.
 +    static constexpr int REC_SIZE = 112;
@@ -19751,10 +19940,17 @@ index ce85389e..4158a471 100644
 +    static constexpr int COUNT_OFFSET = 72;
 +    static constexpr int STACK_COUNT_OFFSET = 88;
  
--        if( off + recSize > entry->totalBytes )
--            break;
+-    // Build a map from footprint type name to decal name
+-    std::map<std::string, std::string> fpTypeToDecal;
 +    const SDB_SECTION* sec14 = getSection( SECTION::DecalHeader );
  
+-    for( uint32_t i = 0; i < entry->count; ++i )
+-    {
+-        size_t off = static_cast<size_t>( i ) * recSize;
+-
+-        if( off + recSize > entry->totalBytes )
+-            break;
+-
 -        size_t base = entry->dataOffset + off;
 -        uint32_t decalIdx = readU32( base + 112 );
 -        std::string fpTypeName = readFixedString( base + 156, 32 );
@@ -19813,7 +20009,7 @@ index ce85389e..4158a471 100644
 +        int32_t count = rec.I32( COUNT_OFFSET );
  
 -    m_lineVertices.clear();
--    m_lineVertices.reserve( entry->count );
+-    m_lineVertices.reserve( std::min( entry->count, entry->totalBytes / 12u ) );
 +        if( !name.empty() && count > 0 && count <= 1000 )
 +        {
 +            m_decalTerminalCount.emplace( name, static_cast<uint32_t>( count ) );
@@ -19999,6 +20195,8 @@ index ce85389e..4158a471 100644
  {
 -    if( !aData )
 -        return {};
+-
+-    std::string name = readFixedString( aOffset, 48 );
 +    // The parttype-definition table's record size, decal_index field offset, and header framing
 +    // all differ between dialects. The logical record ring starts 44 bytes before section 17's
 +    // physical cursor. Modern records are 224 bytes with decal_index at +96; legacy records
@@ -20010,82 +20208,106 @@ index ce85389e..4158a471 100644
 +    if( m_version == 0x2021 )
 +        return;
  
--    std::string name = readFixedString( aOffset, 48 );
-+    const SDB_SECTION* sec17 = getSection( SECTION::ParttypeDefs );
- 
 -    if( name.empty() )
 -        return {};
-+    if( !sec17 || sec17->count == 0 )
-+        return;
++    const SDB_SECTION* sec17 = getSection( SECTION::ParttypeDefs );
  
 -    return name;
 -}
++    if( !sec17 || sec17->count == 0 )
++        return;
+ 
 +    if( sec17->totalBytes % sec17->count != 0 )
 +        THROW_IO_ERROR( "Invalid PADS parttype-controller record extent" );
- 
-+    const uint32_t recSize = sec17->totalBytes / sec17->count;
  
 -bool BINARY_PARSER::isValidNetName( const std::string& aName ) const
 -{
 -    if( aName.empty() )
 -        return false;
-+    if( recSize != 208 && recSize != 224 )
-+        THROW_IO_ERROR( "Unsupported PADS parttype-controller record stride" );
++    const uint32_t recSize = sec17->totalBytes / sec17->count;
  
 -    char first = aName[0];
-+    const bool     isLegacyLayout = recSize == 208;
-+    const uint32_t decalOff = isLegacyLayout ? 112 : 96;
++    if( recSize != 208 && recSize != 224 )
++        THROW_IO_ERROR( "Unsupported PADS parttype-controller record stride" );
  
 -    return std::isalpha( static_cast<unsigned char>( first ) )
 -           || std::isdigit( static_cast<unsigned char>( first ) )
 -           || first == '+' || first == '~' || first == '_' || first == '/';
 -}
++    const bool     isLegacyLayout = recSize == 208;
++    const uint32_t decalOff = isLegacyLayout ? 112 : 96;
+ 
 +    if( sec17->physicalOffset < DECAL_NAME_OFFSET )
 +        THROW_IO_ERROR( "Invalid PADS parttype-controller framing" );
- 
-+    uint32_t start = sec17->physicalOffset - DECAL_NAME_OFFSET;
  
 -void BINARY_PARSER::parseNetNames()
 -{
 -    std::set<std::string> existing;
-+    // The parttype's own name (the *PARTTYPE alias, e.g. a manufacturer part number such as
-+    // GRM15XR71C103KA86D that resolves to a generic decal like C-0402) sits at +44 in both the
-+    // 208-byte and 224-byte records.
-+    const uint32_t nameOff = 44;
++    uint32_t start = sec17->physicalOffset - DECAL_NAME_OFFSET;
  
 -    if( !isOldFormat() )
 -    {
 -        // New format: section 23 has 424-byte records with net index at +112 and name at +116
 -        const DirEntry* entry23 = getSection( 23 );
-+    if( !m_cursor.InBounds( start, static_cast<size_t>( sec17->count ) * recSize ) )
-+        THROW_IO_ERROR( "Invalid PADS parttype-controller extent" );
++    // The parttype's own name (the *PARTTYPE alias, e.g. a manufacturer part number such as
++    // GRM15XR71C103KA86D that resolves to a generic decal like C-0402) sits at +44 in both the
++    // 208-byte and 224-byte records.
++    const uint32_t nameOff = 44;
  
 -        if( entry23 && entry23->count > 0 && entry23->perItem == 424 )
 -        {
 -            for( uint32_t i = 0; i < entry23->count; ++i )
+-            {
+-                size_t off = static_cast<size_t>( i ) * 424;
++    if( !m_cursor.InBounds( start, static_cast<size_t>( sec17->count ) * recSize ) )
++        THROW_IO_ERROR( "Invalid PADS parttype-controller extent" );
+ 
+-                if( off + 424 > entry23->totalBytes )
+-                    break;
 +    m_partTypeDecalIndices.clear();
 +    m_partTypeDecalIndices.reserve( sec17->count );
 +    m_partTypeNames.clear();
-+
+ 
+-                size_t base = entry23->dataOffset + off;
+-                std::string name = readFixedString( base + 116, 48 );
 +    m_partTypeNames.reserve( sec17->count );
-+
+ 
+-                if( !name.empty() && isValidNetName( name ) && !existing.count( name ) )
+-                {
+-                    NET net;
+-                    net.name = name;
+-                    m_nets.push_back( net );
+-                    existing.insert( name );
+-                }
+-            }
+-        }
 +    for( uint32_t k = 0; k < sec17->count; ++k )
 +    {
 +        uint32_t off = start + k * recSize;
-+
+ 
+-        // Section 22 fills in power/ground nets from 112-byte records
+-        const DirEntry* entry22 = getSection( 22 );
 +        SDB_RECORD           record = m_sdb.RecordAt( off );
 +        std::vector<int32_t> decalIndices;
-+
+ 
+-        if( entry22 && entry22->count > 0 && entry22->perItem == 112 )
 +        for( uint32_t indexOff = decalOff; !isLegacyLayout && indexOff + 8 <= recSize; indexOff += 8 )
-+        {
+         {
+-            for( uint32_t i = 0; i < entry22->count; ++i )
+-            {
+-                size_t off = static_cast<size_t>( i ) * 112;
 +            int32_t decalIndex = record.I32( indexOff );
-+
+ 
+-                if( off + 112 > entry22->totalBytes )
+-                    break;
 +            if( decalIndex < 0 || record.I32( indexOff + 4 ) != decalIndex )
 +                break;
-+
+ 
+-                size_t base = entry22->dataOffset + off;
 +            decalIndices.push_back( decalIndex );
 +        }
-+
+ 
+-                for( int nameOff : { 28, 52, 76 } )
 +        if( isLegacyLayout && record.I32( decalOff ) >= 0 )
 +            decalIndices.push_back( record.I32( decalOff ) );
 +
@@ -21546,15 +21768,15 @@ index ce85389e..4158a471 100644
 +            auto decalIt = m_decals.find( m_decalNameTable[via.viaIndex] );
 +
 +            if( decalIt != m_decals.end() )
-             {
--                size_t off = static_cast<size_t>( i ) * 424;
++            {
 +                auto stackIt = decalIt->second.pad_stacks.find( 1 );
 +
 +                if( stackIt == decalIt->second.pad_stacks.end() )
 +                    stackIt = decalIt->second.pad_stacks.find( 0 );
 +
 +                if( stackIt != decalIt->second.pad_stacks.end() && !stackIt->second.empty() )
-+                {
+                 {
+-                    std::string name = readFixedString( base + nameOff, 24 );
 +                    viaDef.stack = stackIt->second;
 +
 +                    auto spanIt = decalIt->second.drill_spans.find( stackIt->first );
@@ -21624,18 +21846,14 @@ index ce85389e..4158a471 100644
 +    {
 +        THROW_IO_ERROR( "Invalid PADS route-object controller extent" );
 +    }
- 
--                if( off + 424 > entry23->totalBytes )
--                    break;
++
 +    struct ROUTE_OBJECT
 +    {
 +        int32_t  width = 0;
 +        uint32_t style = 0;
 +        uint32_t cellCount = 0;
 +    };
- 
--                size_t base = entry23->dataOffset + off;
--                std::string name = readFixedString( base + 116, 48 );
++
 +    size_t           objectBytes = routeObjects->physicalBytes;
 +    size_t           layerTable = routeLayers->physicalOffset;
 +    std::vector<int> serializedLayerOrder;
@@ -21643,27 +21861,30 @@ index ce85389e..4158a471 100644
 +    size_t           objectStride = legacyObjects ? 36 : 48;
 +    size_t           widthOffset = legacyObjects ? 8 : 20;
 +    size_t           cellCountOffset = legacyObjects ? 24 : 36;
- 
--                if( !name.empty() && isValidNetName( name ) && !existing.count( name ) )
--                {
--                    NET net;
--                    net.name = name;
--                    m_nets.push_back( net );
--                    existing.insert( name );
--                }
--            }
++
 +    auto ringU32 = [&]( size_t aRingStart, size_t aOffset )
 +    {
 +        uint32_t value = 0;
-+
+ 
+-                    if( !name.empty() && isValidNetName( name ) && !existing.count( name ) )
+-                    {
+-                        uint32_t netIdx = readU32( base + nameOff - 4 );
 +        for( size_t byte = 0; byte < 4; ++byte )
 +        {
 +            size_t physical = aRingStart + ( aOffset + byte ) % objectBytes;
 +            value |= static_cast<uint32_t>( m_cursor.U8At( physical ) ) << ( byte * 8 );
-         }
++        }
  
--        // Section 22 fills in power/ground nets from 112-byte records
--        const DirEntry* entry22 = getSection( 22 );
+-                        if( netIdx < 100000 || netIdx >= 0xFFFF0000 )
+-                        {
+-                            NET net;
+-                            net.name = name;
+-                            m_nets.push_back( net );
+-                            existing.insert( name );
+-                            break;
+-                        }
+-                    }
+-                }
 +        return value;
 +    };
 +
@@ -21764,8 +21985,7 @@ index ce85389e..4158a471 100644
 +
 +        cursor += object.cellCount;
 +    }
- 
--        if( entry22 && entry22->count > 0 && entry22->perItem == 112 )
++
 +    if( cursor != cells.size() )
 +        THROW_IO_ERROR( "Invalid PADS route-cell extent" );
 +
@@ -21788,8 +22008,7 @@ index ce85389e..4158a471 100644
 +        bool fixedIsX = routingDirection == 1;
 +
 +        for( size_t j = 0; j < object.cellCount; ++j )
-         {
--            for( uint32_t i = 0; i < entry22->count; ++i )
++        {
 +            const ROUTE_CELL& cell = cells[chunk.cellStart + j];
 +            double            x1 = fixedIsX ? cell.x1 : cell.y;
 +            double            y1 = fixedIsX ? cell.y : cell.x1;
@@ -21797,44 +22016,23 @@ index ce85389e..4158a471 100644
 +            double            y2 = fixedIsX ? cell.y : cell.x2;
 +
 +            if( track.points.empty() || track.points.back().x != x1 || track.points.back().y != y1 )
-             {
--                size_t off = static_cast<size_t>( i ) * 112;
++            {
 +                track.points.emplace_back( x1, y1 );
-+            }
- 
--                if( off + 112 > entry22->totalBytes )
--                    break;
+             }
++
 +            if( x1 != x2 || y1 != y2 )
 +                track.points.emplace_back( x2, y2 );
 +        }
- 
--                size_t base = entry22->dataOffset + off;
++
 +        if( track.points.size() < 2 )
 +            continue;
- 
--                for( int nameOff : { 28, 52, 76 } )
--                {
--                    std::string name = readFixedString( base + nameOff, 24 );
++
 +        auto                  handleIt = routeNodeNets.find( objectHandles[chunk.objectIndex] );
 +        std::optional<size_t> netIndex;
- 
--                    if( !name.empty() && isValidNetName( name ) && !existing.count( name ) )
--                    {
--                        uint32_t netIdx = readU32( base + nameOff - 4 );
++
 +        if( handleIt == routeNodeNets.end() )
 +            THROW_IO_ERROR( "Missing PADS route-object node relationship" );
- 
--                        if( netIdx < 100000 || netIdx >= 0xFFFF0000 )
--                        {
--                            NET net;
--                            net.name = name;
--                            m_nets.push_back( net );
--                            existing.insert( name );
--                            break;
--                        }
--                    }
--                }
--            }
++
 +        const std::set<size_t>& handleNets = handleIt->second;
 +
 +        if( handleNets.size() > 1 )
@@ -24557,7 +24755,7 @@ index a4e1fb02..6c85237a 100644
      static constexpr int LAYER_DIMENSIONS = 19;
      static constexpr int LAYER_PLACEMENT_OUTLINE = 20;
 diff --git a/engine/kicad/pcbnew/pcb_io/pads/pads_parser.cpp b/engine/kicad/pcbnew/pcb_io/pads/pads_parser.cpp
-index a312ea29..7604a2ba 100644
+index df59516e..d07e2db6 100644
 --- a/engine/kicad/pcbnew/pcb_io/pads/pads_parser.cpp
 +++ b/engine/kicad/pcbnew/pcb_io/pads/pads_parser.cpp
 @@ -14,11 +14,7 @@
@@ -24572,8 +24770,8 @@ index a312ea29..7604a2ba 100644
 + * along with this program.  If not, see <https://www.gnu.org/licenses/>.
   */
  
- #include "pads_parser.h"
-@@ -32,10 +28,29 @@
+ #include <filesystem>
+@@ -33,10 +29,29 @@
  #include <cstdlib>
  #include <limits>
  #include <wx/log.h>
@@ -24603,7 +24801,7 @@ index a312ea29..7604a2ba 100644
  /**
   * Expand a shortcut format string like "PRE{n1-n2}" into individual names.
   *
-@@ -83,7 +98,7 @@ static std::vector<std::string> expandShortcutPattern( const std::string& aPatte
+@@ -84,7 +99,7 @@ static std::vector<std::string> expandShortcutPattern( const std::string& aPatte
  
      if( std::abs( end - start ) > MAX_EXPANSION )
      {
@@ -24612,7 +24810,7 @@ index a312ea29..7604a2ba 100644
                        start, end );
          result.push_back( aPattern );
          return result;
-@@ -98,6 +113,16 @@ static std::vector<std::string> expandShortcutPattern( const std::string& aPatte
+@@ -99,6 +114,16 @@ static std::vector<std::string> expandShortcutPattern( const std::string& aPatte
  }
  
  
@@ -24629,7 +24827,7 @@ index a312ea29..7604a2ba 100644
  PARSER::PARSER()
  {
  }
-@@ -459,46 +484,57 @@ void PARSER::parseSectionPCB( std::ifstream& aStream )
+@@ -460,46 +485,57 @@ void PARSER::parseSectionPCB( std::ifstream& aStream )
          else if( token == "MINCLEAR" )
          {
              iss >> m_design_rules.min_clearance;
@@ -24687,7 +24885,7 @@ index a312ea29..7604a2ba 100644
          }
      }
  }
-@@ -1140,6 +1176,12 @@ void PARSER::parseSectionVIA( std::ifstream& aStream )
+@@ -1141,6 +1177,12 @@ void PARSER::parseSectionVIA( std::ifstream& aStream )
                  def.has_mask_back = true;
          }
  
@@ -24700,7 +24898,7 @@ index a312ea29..7604a2ba 100644
          // Determine layer span and via type
          if( min_layer <= max_layer )
          {
-@@ -1227,7 +1269,7 @@ void PARSER::parseSectionPOUR( std::ifstream& aStream )
+@@ -1228,7 +1270,7 @@ void PARSER::parseSectionPOUR( std::ifstream& aStream )
  
              POUR pour;
              pour.name = name;
@@ -24709,7 +24907,7 @@ index a312ea29..7604a2ba 100644
              pour.layer = level;
              pour.priority = priority;
              pour.width = width;
-@@ -1261,16 +1303,29 @@ void PARSER::parseSectionPOUR( std::ifstream& aStream )
+@@ -1262,16 +1304,29 @@ void PARSER::parseSectionPOUR( std::ifstream& aStream )
              // Handle different piece types
              if( poly_type == "CIRCLE" || poly_type == "CIRCUT" )
              {
@@ -24746,7 +24944,7 @@ index a312ea29..7604a2ba 100644
                      // Create arc representing full circle
                      ARC arc{};
                      arc.cx = x + cx;
-@@ -1873,7 +1928,8 @@ void PARSER::parseSectionROUTES( std::ifstream& aStream )
+@@ -1874,7 +1929,8 @@ void PARSER::parseSectionROUTES( std::ifstream& aStream )
      {
          if( line[0] == '*' )
          {
@@ -24756,7 +24954,7 @@ index a312ea29..7604a2ba 100644
               {
                   if( in_track && current_route )
                   {
-@@ -1887,7 +1943,7 @@ void PARSER::parseSectionROUTES( std::ifstream& aStream )
+@@ -1888,7 +1944,7 @@ void PARSER::parseSectionROUTES( std::ifstream& aStream )
  
                   std::istringstream iss( line );
                   std::string token;
@@ -24765,7 +24963,7 @@ index a312ea29..7604a2ba 100644
  
                   std::string net_name;
                   iss >> net_name;
-@@ -2748,26 +2804,49 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
+@@ -2749,26 +2805,49 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
               break;
          }
  
@@ -24825,7 +25023,7 @@ index a312ea29..7604a2ba 100644
          }
  
          // Check for optional .REUSE. line after header
-@@ -3350,7 +3429,7 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
+@@ -3351,7 +3430,7 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
                  copper.name = name;
                  copper.layer = level;
                  copper.width = width;
@@ -24834,7 +25032,7 @@ index a312ea29..7604a2ba 100644
  
                  copper.filled = ( shape_type == "COPCLS" || shape_type == "COPCIR" );
                  copper.is_cutout = ( shape_type == "COPCUT" || shape_type == "COPCCO" ||
-@@ -3696,8 +3775,15 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
+@@ -3697,8 +3776,15 @@ void PARSER::parseSectionLINES( std::ifstream& aStream )
  void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
  {
      std::string line;
@@ -24852,7 +25050,7 @@ index a312ea29..7604a2ba 100644
  
      // Helper to parse pin electrical type character
      auto parsePinElecType = []( char c ) -> PIN_ELEC_TYPE {
-@@ -3715,6 +3801,23 @@ void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
+@@ -3716,6 +3802,23 @@ void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
          }
      };
  
@@ -24876,7 +25074,7 @@ index a312ea29..7604a2ba 100644
      while( readLine( aStream, line ) )
      {
          if( line[0] == '*' )
-@@ -3723,76 +3826,71 @@ void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
+@@ -3724,76 +3827,71 @@ void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
              break;
          }
  
@@ -25002,7 +25200,7 @@ index a312ea29..7604a2ba 100644
  
                  while( ( pos = token.find( '.', start ) ) != std::string::npos )
                  {
-@@ -3802,103 +3900,114 @@ void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
+@@ -3803,103 +3901,114 @@ void PARSER::parseSectionPARTTYPE( std::ifstream& aStream )
  
                  parts.push_back( token.substr( start ) );
  
@@ -25188,7 +25386,7 @@ index a312ea29..7604a2ba 100644
          }
      }
  }
-@@ -4611,6 +4720,15 @@ void PARSER::parseSectionMISC( std::ifstream& aStream )
+@@ -4612,6 +4721,15 @@ void PARSER::parseSectionMISC( std::ifstream& aStream )
  
                      if( isDefaultRuleSet )
                      {
@@ -25204,7 +25402,7 @@ index a312ea29..7604a2ba 100644
                          if( m_design_rules.default_clearance
                              == std::numeric_limits<double>::max() )
                          {
-@@ -4731,14 +4849,17 @@ void PARSER::parseSectionMISC( std::ifstream& aStream )
+@@ -4732,14 +4850,17 @@ void PARSER::parseSectionMISC( std::ifstream& aStream )
                      if( token == "MIN_TRACK_WIDTH" )
                      {
                          m_design_rules.min_track_width = val;
@@ -28053,10 +28251,10 @@ index 00000000..b31934c2
 +
 +} // namespace PADS_IO
 diff --git a/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads.cpp b/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads.cpp
-index 4a1fde30..27829f34 100644
+index 3536dbdf..27829f34 100644
 --- a/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads.cpp
 +++ b/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads.cpp
-@@ -14,25 +14,22 @@
+@@ -14,26 +14,22 @@
   * GNU General Public License for more details.
   *
   * You should have received a copy of the GNU General Public License
@@ -28068,6 +28266,7 @@ index 4a1fde30..27829f34 100644
 + * along with this program.  If not, see <https://www.gnu.org/licenses/>.
   */
  
+-#include "pcb_io_pads_binary.h"
  #include "pcb_io_pads.h"
  #include "pads_layer_mapper.h"
 +#include "pads_pcb_shapes.h"
@@ -28085,7 +28284,7 @@ index 4a1fde30..27829f34 100644
  #include <footprint.h>
  #include <zone.h>
  
-@@ -42,15 +39,11 @@
+@@ -43,15 +39,11 @@
  
  #include <netinfo.h>
  #include <wx/log.h>
@@ -28101,38 +28300,79 @@ index 4a1fde30..27829f34 100644
  #include <netclass.h>
  #include <convert_basic_shapes_to_polygon.h>
  #include <geometry/eda_angle.h>
-@@ -122,9 +115,28 @@ bool PCB_IO_PADS::CanReadBoard( const wxString& aFileName ) const
+@@ -79,8 +71,7 @@ const IO_BASE::IO_FILE_DESC PCB_IO_PADS::GetBoardFileDesc() const
+ {
+     IO_FILE_DESC desc;
+     desc.m_FileExtensions.push_back( "asc" );
+-    desc.m_FileExtensions.push_back( "pcb" );
+-    desc.m_Description = "PADS Layout";
++    desc.m_Description = "PADS ASCII";
+     return desc;
+ }
+ 
+@@ -104,29 +95,48 @@ bool PCB_IO_PADS::CanReadBoard( const wxString& aFileName ) const
+     if( !PCB_IO::CanReadBoard( aFileName ) )
+         return false;
+ 
+-    const auto type = PADS_COMMON::DetectPadsFileType( aFileName );
+-    return type == PADS_COMMON::PADS_FILE_TYPE::PCB_ASCII
+-           || type == PADS_COMMON::PADS_FILE_TYPE::PCB_BINARY;
++    std::ifstream file( aFileName.fn_str() );
++
++    if( !file.is_open() )
++        return false;
++
++    std::string line;
++
++    if( std::getline( file, line ) )
++    {
++        if( line.find( "!PADS-" ) != std::string::npos )
++            return true;
++    }
++
++    return false;
+ }
+ 
+ 
  BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
                                 const std::map<std::string, UTF8>* aProperties, PROJECT* aProject )
  {
--    LOCALE_IO setlocale;
+-    const auto type = PADS_COMMON::DetectPadsFileType( aFileName );
+-    if( type == PADS_COMMON::PADS_FILE_TYPE::PCB_BINARY )
 +    std::unique_ptr<BOARD> ownedBoard;
 +    BOARD*                 board = aAppendToMe;
 +    const bool             isNewLoad = ( aAppendToMe == nullptr );
 +
 +    if( !board )
-+    {
+     {
+-        PCB_IO_PADS_BINARY binary;
+-        binary.SetReporter( m_reporter );
+-        binary.SetProgressReporter( m_progressReporter );
+-        return binary.LoadBoard( aFileName, aAppendToMe, aProperties, aProject );
 +        ownedBoard = std::make_unique<BOARD>();
 +        board = ownedBoard.get();
-+    }
-+
+     }
+-    if( type != PADS_COMMON::PADS_FILE_TYPE::PCB_ASCII )
+-        THROW_IO_ERROR( _( "Unsupported or corrupt PADS Layout file" ) );
+ 
+-    LOCALE_IO setlocale;
 +    loadBoard( aFileName, *board, isNewLoad, aProperties, aProject );
 +    return ownedBoard ? ownedBoard.release() : board;
 +}
 +
-+
+ 
+-    std::unique_ptr<BOARD> board( aAppendToMe ? nullptr : new BOARD() );
 +void PCB_IO_PADS::loadBoard( const wxString& aFileName, BOARD& aBoard, bool aIsNewLoad,
 +                             const std::map<std::string, UTF8>* aProperties, PROJECT* aProject )
 +{
 +    (void) aIsNewLoad;
 +    (void) aProject;
- 
--    std::unique_ptr<BOARD> board( aAppendToMe ? aAppendToMe : new BOARD() );
++
 +    LOCALE_IO setlocale;
  
      if( m_reporter )
          m_reporter->Report( _( "Starting PADS PCB import" ), RPT_SEVERITY_INFO );
-@@ -140,19 +152,23 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
+@@ -142,19 +152,23 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
      }
      catch( const std::exception& e )
      {
@@ -28140,7 +28380,7 @@ index 4a1fde30..27829f34 100644
 +        THROW_IO_ERRORF( wxT( "Error parsing PADS file: %s" ), e.what() );
      }
  
--    m_loadBoard = board.get();
+-    m_loadBoard = aAppendToMe ? aAppendToMe : board.get();
 +    m_loadBoard = &aBoard;
      m_parser = &parser;
 +    m_converter = std::make_unique<PADS_PCB_CONVERTER>( m_loadBoard, m_reporter );
@@ -28160,7 +28400,7 @@ index 4a1fde30..27829f34 100644
      }
  
      try
-@@ -169,7 +185,7 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
+@@ -171,7 +185,7 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
          loadFootprints();
          loadReuseBlockGroups();
          loadTestPoints();
@@ -28169,7 +28409,7 @@ index 4a1fde30..27829f34 100644
  
          if( m_progressReporter )
              m_progressReporter->BeginPhase( 3 );
-@@ -179,11 +195,11 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
+@@ -181,11 +195,11 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
          loadClusterGroups();
          loadZones();
          loadBoardOutline();
@@ -28185,15 +28425,15 @@ index 4a1fde30..27829f34 100644
      }
      catch( ... )
      {
-@@ -192,7 +208,6 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
+@@ -194,7 +208,6 @@ BOARD* PCB_IO_PADS::LoadBoard( const wxString& aFileName, BOARD* aAppendToMe,
      }
  
      clearLoadingState();
--    return board.release();
+-    return aAppendToMe ? aAppendToMe : board.release();
  }
  
  
-@@ -201,7 +216,7 @@ void PCB_IO_PADS::loadNets()
+@@ -203,7 +216,7 @@ void PCB_IO_PADS::loadNets()
      const auto& nets = m_parser->GetNets();
  
      for( const auto& pads_net : nets )
@@ -28202,7 +28442,7 @@ index 4a1fde30..27829f34 100644
  
      for( const auto& pads_net : nets )
      {
-@@ -226,15 +241,15 @@ void PCB_IO_PADS::loadNets()
+@@ -228,15 +241,15 @@ void PCB_IO_PADS::loadNets()
      }
  
      for( const auto& route : route_nets )
@@ -28221,7 +28461,7 @@ index 4a1fde30..27829f34 100644
      }
  
      const auto& reuse_blocks = m_parser->GetReuseBlocks();
-@@ -251,12 +266,12 @@ void PCB_IO_PADS::loadNets()
+@@ -253,12 +266,12 @@ void PCB_IO_PADS::loadNets()
  
  void PCB_IO_PADS::loadFootprints()
  {
@@ -28239,7 +28479,7 @@ index 4a1fde30..27829f34 100644
      {
          FOOTPRINT* footprint = new FOOTPRINT( m_loadBoard );
          footprint->SetReference( pads_part.name );
-@@ -328,7 +343,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -330,7 +343,7 @@ void PCB_IO_PADS::loadFootprints()
          }
  
          LIB_ID fpid;
@@ -28248,7 +28488,7 @@ index 4a1fde30..27829f34 100644
          footprint->SetFPID( fpid );
  
          footprint->SetValue( pads_part.decal );
-@@ -342,7 +357,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -344,7 +357,7 @@ void PCB_IO_PADS::loadFootprints()
                  if( i > 0 )
                      alternates += wxT( ", " );
  
@@ -28257,7 +28497,7 @@ index 4a1fde30..27829f34 100644
              }
  
              PCB_FIELD* field = new PCB_FIELD( footprint, FIELD_T::USER, wxT( "PADS_Alternate_Decals" ) );
-@@ -352,32 +367,35 @@ void PCB_IO_PADS::loadFootprints()
+@@ -354,32 +367,35 @@ void PCB_IO_PADS::loadFootprints()
              footprint->Add( field );
          }
  
@@ -28311,7 +28551,7 @@ index 4a1fde30..27829f34 100644
  
          // Both PADS and KiCad use counter-clockwise positive rotation convention.
          // The Y-axis flip (PADS Y-up vs KiCad Y-down) does not affect rotation direction,
-@@ -397,150 +415,156 @@ void PCB_IO_PADS::loadFootprints()
+@@ -399,150 +415,156 @@ void PCB_IO_PADS::loadFootprints()
              partType = &ptIt->second;
  
          const std::map<std::string, std::string>* instanceAttrs = nullptr;
@@ -28335,13 +28575,13 @@ index 4a1fde30..27829f34 100644
 -                    field = &footprint->Reference();
 -                }
 -                else if( attr.name == "Part Type" || attr.name == "VALUE" )
--                {
--                    field = &footprint->Value();
--                }
--                else
 +        auto applyAttributes =
 +                [&]( const std::vector<PADS_IO::ATTRIBUTE>& attrs, std::function<int(double)> scaler )
                  {
+-                    field = &footprint->Value();
+-                }
+-                else
+-                {
 -                    std::string attrValue;
 -
 -                    if( instanceAttrs )
@@ -28580,7 +28820,7 @@ index 4a1fde30..27829f34 100644
  
          applyAttributes( pads_part.attributes, partScaler );
  
-@@ -554,18 +578,15 @@ void PCB_IO_PADS::loadFootprints()
+@@ -556,18 +578,15 @@ void PCB_IO_PADS::loadFootprints()
  
          if( blockIt != m_partToBlockMap.end() )
          {
@@ -28601,7 +28841,7 @@ index 4a1fde30..27829f34 100644
  
          // Add Pads and Graphics from Decal
          {
-@@ -574,97 +595,95 @@ void PCB_IO_PADS::loadFootprints()
+@@ -576,97 +595,95 @@ void PCB_IO_PADS::loadFootprints()
              // Turn a rectangular pad into a roundrect or chamfered rect from the PADS corner
              // radius.  aDefaultRound keeps the shape rounded (0.25 ratio) when the decal gives
              // no radius, as PADS RC/OC pads are rounded by definition; S and RF stay square.
@@ -28783,7 +29023,7 @@ index 4a1fde30..27829f34 100644
  
              EDA_ANGLE part_orient( pads_part.rotation, DEGREES_T );
  
-@@ -694,12 +713,12 @@ void PCB_IO_PADS::loadFootprints()
+@@ -696,12 +713,12 @@ void PCB_IO_PADS::loadFootprints()
                      const std::vector<PADS_IO::PAD_STACK_LAYER>& stack = stack_it->second;
  
                      double drill = 0.0;
@@ -28798,7 +29038,7 @@ index 4a1fde30..27829f34 100644
                      {
                          if( layer_def.drill > 0 )
                          {
-@@ -714,27 +733,31 @@ void PCB_IO_PADS::loadFootprints()
+@@ -716,27 +733,31 @@ void PCB_IO_PADS::loadFootprints()
  
                      LSET layer_set;
  
@@ -28846,7 +29086,7 @@ index 4a1fde30..27829f34 100644
                      {
                          if( layer_def.layer == -2 || layer_def.layer == -1
                              || layer_def.layer == 1
-@@ -751,34 +774,31 @@ void PCB_IO_PADS::loadFootprints()
+@@ -753,34 +774,31 @@ void PCB_IO_PADS::loadFootprints()
                      double shape_rotation = 0.0;
                      bool   shape_rotation_set = false;
  
@@ -28893,7 +29133,7 @@ index 4a1fde30..27829f34 100644
                          }
                      }
  
-@@ -795,25 +815,23 @@ void PCB_IO_PADS::loadFootprints()
+@@ -797,25 +815,23 @@ void PCB_IO_PADS::loadFootprints()
                          // shape, so fold them into the comparison key; otherwise two
                          // same-code entries differing only in corner would stay NORMAL and
                          // leak the front rounding onto the back copper.
@@ -28927,7 +29167,7 @@ index 4a1fde30..27829f34 100644
  
                              PCB_LAYER_ID mapped = mapPadsLayer( layer_def.layer );
  
-@@ -828,11 +846,8 @@ void PCB_IO_PADS::loadFootprints()
+@@ -830,11 +846,8 @@ void PCB_IO_PADS::loadFootprints()
                          // (e.g. different annular ring diameters) are represented in
                          // NORMAL mode using the primary (front/component-side) shape, which
                          // keeps mirrored placements visually consistent with the original.
@@ -28940,7 +29180,7 @@ index 4a1fde30..27829f34 100644
                      }
  
                      // Tracks whether convertPadShape has already been called for a copper
-@@ -841,7 +856,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -843,7 +856,7 @@ void PCB_IO_PADS::loadFootprints()
                      // The primary (layer -2, component-side) entry must win.
                      bool normal_copper_set = false;
  
@@ -28949,7 +29189,7 @@ index 4a1fde30..27829f34 100644
                      {
                          if( layer_def.layer == 0 )
                          {
-@@ -867,46 +882,50 @@ void PCB_IO_PADS::loadFootprints()
+@@ -869,46 +882,50 @@ void PCB_IO_PADS::loadFootprints()
                          if( layer_def.sizeA <= 0 )
                              continue;
  
@@ -29034,7 +29274,7 @@ index 4a1fde30..27829f34 100644
  
                          PCB_LAYER_ID kicad_layer = mapPadsLayer( layer_def.layer );
  
-@@ -1017,8 +1036,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1019,8 +1036,7 @@ void PCB_IO_PADS::loadFootprints()
                      }
                      else
                      {
@@ -29044,7 +29284,7 @@ index 4a1fde30..27829f34 100644
                      }
  
                      if( drill == 0 )
-@@ -1027,16 +1045,22 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1029,16 +1045,22 @@ void PCB_IO_PADS::loadFootprints()
                      }
                      else
                      {
@@ -29073,7 +29313,7 @@ index 4a1fde30..27829f34 100644
                      }
  
                      pad->SetLayerSet( layer_set );
-@@ -1047,23 +1071,28 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1049,23 +1071,28 @@ void PCB_IO_PADS::loadFootprints()
                      pad->SetSize( F_Cu, VECTOR2I( fallbackSize, fallbackSize ) );
                      pad->SetShape( F_Cu, PAD_SHAPE::CIRCLE );
                      pad->SetAttribute( PAD_ATTRIB::PTH );
@@ -29112,7 +29352,7 @@ index 4a1fde30..27829f34 100644
              {
                  if( item.points.empty() )
                      continue;
-@@ -1097,9 +1126,9 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1099,9 +1126,9 @@ void PCB_IO_PADS::loadFootprints()
                  {
                      if( m_reporter )
                      {
@@ -29125,7 +29365,7 @@ index 4a1fde30..27829f34 100644
                      }
                      continue;
                  }
-@@ -1136,8 +1165,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1138,8 +1165,7 @@ void PCB_IO_PADS::loadFootprints()
                      VECTOR2I fp_pos = footprint->GetPosition();
                      shape->SetCenter( fp_pos + center );
                      shape->SetEnd( fp_pos + pt_on_circle );
@@ -29135,7 +29375,7 @@ index 4a1fde30..27829f34 100644
  
                      footprint->Add( shape );
  
-@@ -1154,8 +1182,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1156,8 +1182,7 @@ void PCB_IO_PADS::loadFootprints()
  
                      PCB_SHAPE* shape = new PCB_SHAPE( footprint );
                      shape->SetLayer( shape_layer );
@@ -29145,7 +29385,7 @@ index 4a1fde30..27829f34 100644
  
                      if( p2.is_arc )
                      {
-@@ -1201,14 +1228,12 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1203,14 +1228,12 @@ void PCB_IO_PADS::loadFootprints()
  
                      PCB_SHAPE* shape = new PCB_SHAPE( footprint );
                      shape->SetLayer( shape_layer );
@@ -29162,7 +29402,7 @@ index 4a1fde30..27829f34 100644
                          VECTOR2I start( decalScaler( pLast.x ), -decalScaler( pLast.y ) );
                          VECTOR2I end( decalScaler( pFirst.x ), -decalScaler( pFirst.y ) );
  
-@@ -1244,9 +1269,7 @@ void PCB_IO_PADS::loadFootprints()
+@@ -1246,9 +1269,7 @@ void PCB_IO_PADS::loadFootprints()
          }
  
          if( pads_part.bottom_layer )
@@ -29172,7 +29412,7 @@ index 4a1fde30..27829f34 100644
      }
  }
  
-@@ -1265,7 +1288,7 @@ void PCB_IO_PADS::loadReuseBlockGroups()
+@@ -1267,7 +1288,7 @@ void PCB_IO_PADS::loadReuseBlockGroups()
          if( !block.instances.empty() || !block.part_names.empty() )
          {
              PCB_GROUP* group = new PCB_GROUP( m_loadBoard );
@@ -29181,7 +29421,7 @@ index 4a1fde30..27829f34 100644
              m_loadBoard->Add( group );
              blockGroups[blockName] = group;
          }
-@@ -1281,9 +1304,7 @@ void PCB_IO_PADS::loadReuseBlockGroups()
+@@ -1283,9 +1304,7 @@ void PCB_IO_PADS::loadReuseBlockGroups()
                  auto groupIt = blockGroups.find( blockName );
  
                  if( groupIt != blockGroups.end() )
@@ -29191,7 +29431,7 @@ index 4a1fde30..27829f34 100644
  
                  break;
              }
-@@ -1292,18 +1313,46 @@ void PCB_IO_PADS::loadReuseBlockGroups()
+@@ -1294,18 +1313,46 @@ void PCB_IO_PADS::loadReuseBlockGroups()
  }
  
  
@@ -29242,7 +29482,7 @@ index 4a1fde30..27829f34 100644
  
          VECTOR2I pos( scaleCoord( tp.x, true ), scaleCoord( tp.y, false ) );
          footprint->SetPosition( pos );
-@@ -1330,7 +1379,7 @@ void PCB_IO_PADS::loadTestPoints()
+@@ -1332,7 +1379,7 @@ void PCB_IO_PADS::loadTestPoints()
              bool   hasMaskTop   = false;
              bool   hasMaskBot   = false;
  
@@ -29251,7 +29491,7 @@ index 4a1fde30..27829f34 100644
              {
                  if( def.size <= 0.0 && stackLayer.sizeA > stackSize )
                      stackSize = stackLayer.sizeA;
-@@ -1371,6 +1420,7 @@ void PCB_IO_PADS::loadTestPoints()
+@@ -1373,6 +1420,7 @@ void PCB_IO_PADS::loadTestPoints()
          footprint->SetLayer( layer );
  
          PAD* pad = new PAD( footprint );
@@ -29259,7 +29499,7 @@ index 4a1fde30..27829f34 100644
          pad->SetNumber( wxT( "1" ) );
          pad->SetPosition( pos );
          pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::CIRCLE );
-@@ -1393,7 +1443,7 @@ void PCB_IO_PADS::loadTestPoints()
+@@ -1395,7 +1443,7 @@ void PCB_IO_PADS::loadTestPoints()
          PCB_FIELD* tpField = new PCB_FIELD( footprint, FIELD_T::USER, wxT( "Test_Point" ) );
          tpField->SetLayer( Cmts_User );
          tpField->SetVisible( false );
@@ -29268,7 +29508,7 @@ index 4a1fde30..27829f34 100644
          footprint->Add( tpField );
  
          m_loadBoard->Add( footprint );
-@@ -1401,102 +1451,32 @@ void PCB_IO_PADS::loadTestPoints()
+@@ -1403,102 +1451,32 @@ void PCB_IO_PADS::loadTestPoints()
  }
  
  
@@ -29381,7 +29621,7 @@ index 4a1fde30..27829f34 100644
          {
              if( track_def.points.size() < 2 )
                  continue;
-@@ -1507,10 +1487,11 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1509,10 +1487,11 @@ void PCB_IO_PADS::loadTracksAndVias()
              {
                  if( m_reporter )
                  {
@@ -29396,7 +29636,7 @@ index 4a1fde30..27829f34 100644
                  continue;
              }
  
-@@ -1532,7 +1513,7 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1534,7 +1513,7 @@ void PCB_IO_PADS::loadTracksAndVias()
  
                  if( p2.is_arc )
                  {
@@ -29405,7 +29645,7 @@ index 4a1fde30..27829f34 100644
  
                      PCB_ARC* arc = new PCB_ARC( m_loadBoard, &shapeArc );
                      arc->SetNet( net );
-@@ -1542,6 +1523,11 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1544,6 +1523,11 @@ void PCB_IO_PADS::loadTracksAndVias()
                  }
                  else
                  {
@@ -29417,7 +29657,7 @@ index 4a1fde30..27829f34 100644
                      PCB_TRACK* track = new PCB_TRACK( m_loadBoard );
                      track->SetNet( net );
                      track->SetWidth( track_width );
-@@ -1553,10 +1539,9 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1555,10 +1539,9 @@ void PCB_IO_PADS::loadTracksAndVias()
              }
          }
  
@@ -29430,7 +29670,7 @@ index 4a1fde30..27829f34 100644
  
              // Test-point vias are imported as footprints by loadTestPoints().
              if( testPointPositions.count( { pos.x, pos.y } ) )
-@@ -1591,20 +1576,20 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1593,20 +1576,20 @@ void PCB_IO_PADS::loadTracksAndVias()
              PCB_VIA* via = new PCB_VIA( m_loadBoard );
              via->SetNet( net );
              via->SetPosition( pos );
@@ -29458,7 +29698,7 @@ index 4a1fde30..27829f34 100644
  
                  if( startLayer != UNDEFINED_LAYER && endLayer != UNDEFINED_LAYER )
                  {
-@@ -1622,11 +1607,10 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1624,11 +1607,10 @@ void PCB_IO_PADS::loadTracksAndVias()
  
                  if( !def.has_mask_back )
                      via->SetBackTentingMode( TENTING_MODE::TENTED );
@@ -29471,7 +29711,7 @@ index 4a1fde30..27829f34 100644
                  via->SetDrill( std::max( scaleSize( 10.0 ), m_minObjectSize ) );
                  via->SetLayerPair( F_Cu, B_Cu );
                  via->SetViaType( VIATYPE::THROUGH );
-@@ -1640,97 +1624,96 @@ void PCB_IO_PADS::loadTracksAndVias()
+@@ -1642,97 +1624,96 @@ void PCB_IO_PADS::loadTracksAndVias()
  
  void PCB_IO_PADS::loadCopperShapes()
  {
@@ -29499,29 +29739,23 @@ index 4a1fde30..27829f34 100644
 -    {
 -        if( idx + 3 >= copperShapes.size() )
 -            return false;
--
--        const auto& c0 = copperShapes[idx];
--        const auto& c1 = copperShapes[idx + 1];
--        const auto& c2 = copperShapes[idx + 2];
--        const auto& c3 = copperShapes[idx + 3];
 +    auto tryFormRectangle =
 +            [&]( size_t idx, VECTOR2I& minCorner, VECTOR2I& maxCorner ) -> bool
 +            {
 +                if( idx + 3 >= copperShapes.size() )
 +                    return false;
  
--        if( !isRectCandidate( c0 ) || !isRectCandidate( c1 )
--            || !isRectCandidate( c2 ) || !isRectCandidate( c3 ) )
--        {
--            return false;
--        }
+-        const auto& c0 = copperShapes[idx];
+-        const auto& c1 = copperShapes[idx + 1];
+-        const auto& c2 = copperShapes[idx + 2];
+-        const auto& c3 = copperShapes[idx + 3];
 +                const PADS_IO::COPPER_SHAPE& c0 = copperShapes[idx];
 +                const PADS_IO::COPPER_SHAPE& c1 = copperShapes[idx + 1];
 +                const PADS_IO::COPPER_SHAPE& c2 = copperShapes[idx + 2];
 +                const PADS_IO::COPPER_SHAPE& c3 = copperShapes[idx + 3];
  
--        if( c1.net_name != c0.net_name || c2.net_name != c0.net_name
--            || c3.net_name != c0.net_name )
+-        if( !isRectCandidate( c0 ) || !isRectCandidate( c1 )
+-            || !isRectCandidate( c2 ) || !isRectCandidate( c3 ) )
 -        {
 -            return false;
 -        }
@@ -29531,16 +29765,25 @@ index 4a1fde30..27829f34 100644
 +                    return false;
 +                }
  
+-        if( c1.net_name != c0.net_name || c2.net_name != c0.net_name
+-            || c3.net_name != c0.net_name )
+-        {
+-            return false;
+-        }
++                if( c1.net_name != c0.net_name || c2.net_name != c0.net_name || c3.net_name != c0.net_name )
++                    return false;
+ 
 -        if( c1.layer != c0.layer || c2.layer != c0.layer || c3.layer != c0.layer )
 -            return false;
-+                if( c1.net_name != c0.net_name || c2.net_name != c0.net_name || c3.net_name != c0.net_name )
++                if( c1.layer != c0.layer || c2.layer != c0.layer || c3.layer != c0.layer )
 +                    return false;
  
 -        // Get the 4 segment start/end pairs in scaled coordinates
 -        VECTOR2I pts[8];
 -        const PADS_IO::COPPER_SHAPE* segs[4] = { &c0, &c1, &c2, &c3 };
-+                if( c1.layer != c0.layer || c2.layer != c0.layer || c3.layer != c0.layer )
-+                    return false;
++                // Get the 4 segment start/end pairs in scaled coordinates
++                VECTOR2I pts[8];
++                const PADS_IO::COPPER_SHAPE* segs[4] = { &c0, &c1, &c2, &c3 };
  
 -        for( int i = 0; i < 4; ++i )
 -        {
@@ -29549,15 +29792,6 @@ index 4a1fde30..27829f34 100644
 -            pts[i * 2 + 1] = VECTOR2I( scaleCoord( segs[i]->outline[1].x, true ),
 -                                        scaleCoord( segs[i]->outline[1].y, false ) );
 -        }
-+                // Get the 4 segment start/end pairs in scaled coordinates
-+                VECTOR2I pts[8];
-+                const PADS_IO::COPPER_SHAPE* segs[4] = { &c0, &c1, &c2, &c3 };
- 
--        // Each segment must be axis-aligned
--        for( int i = 0; i < 4; ++i )
--        {
--            VECTOR2I s = pts[i * 2];
--            VECTOR2I e = pts[i * 2 + 1];
 +                for( int i = 0; i < 4; ++i )
 +                {
 +                    pts[i * 2] = VECTOR2I( scaleCoord( segs[i]->outline[0].x, true ),
@@ -29566,14 +29800,23 @@ index 4a1fde30..27829f34 100644
 +                                               scaleCoord( segs[i]->outline[1].y, false ) );
 +                }
  
--            if( s.x != e.x && s.y != e.y )
--                return false;
--        }
+-        // Each segment must be axis-aligned
+-        for( int i = 0; i < 4; ++i )
+-        {
+-            VECTOR2I s = pts[i * 2];
+-            VECTOR2I e = pts[i * 2 + 1];
 +                // Each segment must be axis-aligned
 +                for( int i = 0; i < 4; ++i )
 +                {
 +                    VECTOR2I s = pts[i * 2];
 +                    VECTOR2I e = pts[i * 2 + 1];
+ 
+-            if( s.x != e.x && s.y != e.y )
+-                return false;
+-        }
++                    if( s.x != e.x && s.y != e.y )
++                        return false;
++                }
  
 -        // Consecutive segments must connect (end of N == start of N+1)
 -        for( int i = 0; i < 3; ++i )
@@ -29581,13 +29824,6 @@ index 4a1fde30..27829f34 100644
 -            if( pts[i * 2 + 1] != pts[( i + 1 ) * 2] )
 -                return false;
 -        }
-+                    if( s.x != e.x && s.y != e.y )
-+                        return false;
-+                }
- 
--        // Cycle must close (end of last == start of first)
--        if( pts[7] != pts[0] )
--            return false;
 +                // Consecutive segments must connect (end of N == start of N+1)
 +                for( int i = 0; i < 3; ++i )
 +                {
@@ -29595,12 +29831,19 @@ index 4a1fde30..27829f34 100644
 +                        return false;
 +                }
  
--        // Compute bounding box from the 4 corner points
--        int minX = pts[0].x, maxX = pts[0].x;
--        int minY = pts[0].y, maxY = pts[0].y;
+-        // Cycle must close (end of last == start of first)
+-        if( pts[7] != pts[0] )
+-            return false;
 +                // Cycle must close (end of last == start of first)
 +                if( pts[7] != pts[0] )
 +                    return false;
+ 
+-        // Compute bounding box from the 4 corner points
+-        int minX = pts[0].x, maxX = pts[0].x;
+-        int minY = pts[0].y, maxY = pts[0].y;
++                // Compute bounding box from the 4 corner points
++                int minX = pts[0].x, maxX = pts[0].x;
++                int minY = pts[0].y, maxY = pts[0].y;
  
 -        for( int i = 0; i < 8; ++i )
 -        {
@@ -29609,14 +29852,6 @@ index 4a1fde30..27829f34 100644
 -            minY = std::min( minY, pts[i].y );
 -            maxY = std::max( maxY, pts[i].y );
 -        }
-+                // Compute bounding box from the 4 corner points
-+                int minX = pts[0].x, maxX = pts[0].x;
-+                int minY = pts[0].y, maxY = pts[0].y;
- 
--        minCorner = VECTOR2I( minX, minY );
--        maxCorner = VECTOR2I( maxX, maxY );
--        return true;
--    };
 +                for( int i = 0; i < 8; ++i )
 +                {
 +                    minX = std::min( minX, pts[i].x );
@@ -29624,7 +29859,11 @@ index 4a1fde30..27829f34 100644
 +                    minY = std::min( minY, pts[i].y );
 +                    maxY = std::max( maxY, pts[i].y );
 +                }
-+
+ 
+-        minCorner = VECTOR2I( minX, minY );
+-        maxCorner = VECTOR2I( maxX, maxY );
+-        return true;
+-    };
 +                minCorner = VECTOR2I( minX, minY );
 +                maxCorner = VECTOR2I( maxX, maxY );
 +                return true;
@@ -29637,7 +29876,7 @@ index 4a1fde30..27829f34 100644
  
          if( copper.outline.size() < 2 )
              continue;
-@@ -1744,10 +1727,9 @@ void PCB_IO_PADS::loadCopperShapes()
+@@ -1746,10 +1727,9 @@ void PCB_IO_PADS::loadCopperShapes()
          {
              if( m_reporter )
              {
@@ -29651,7 +29890,7 @@ index 4a1fde30..27829f34 100644
              }
  
              layer = F_Cu;
-@@ -1779,8 +1761,8 @@ void PCB_IO_PADS::loadCopperShapes()
+@@ -1781,8 +1761,8 @@ void PCB_IO_PADS::loadCopperShapes()
              // graphics on their actual layer rather than forcing them onto copper.
              for( size_t i = 0; i < copper.outline.size() - 1; ++i )
              {
@@ -29662,7 +29901,7 @@ index 4a1fde30..27829f34 100644
  
                  VECTOR2I start( scaleCoord( p1.x, true ), scaleCoord( p1.y, false ) );
                  VECTOR2I end( scaleCoord( p2.x, true ), scaleCoord( p2.y, false ) );
-@@ -1826,8 +1808,13 @@ void PCB_IO_PADS::loadCopperShapes()
+@@ -1828,8 +1808,13 @@ void PCB_IO_PADS::loadCopperShapes()
              if( net )
                  zone->SetNet( net );
  
@@ -29677,7 +29916,7 @@ index 4a1fde30..27829f34 100644
              outline.SetClosed( true );
              zone->Outline()->AddOutline( outline );
              zone->SetBorderDisplayStyle( ZONE_BORDER_DISPLAY_STYLE::DIAGONAL_EDGE, ZONE::GetDefaultHatchPitch(), true );
-@@ -1838,8 +1825,8 @@ void PCB_IO_PADS::loadCopperShapes()
+@@ -1840,8 +1825,8 @@ void PCB_IO_PADS::loadCopperShapes()
          {
              for( size_t i = 0; i < copper.outline.size() - 1; ++i )
              {
@@ -29688,7 +29927,7 @@ index 4a1fde30..27829f34 100644
  
                  VECTOR2I start( scaleCoord( p1.x, true ), scaleCoord( p1.y, false ) );
                  VECTOR2I end( scaleCoord( p2.x, true ), scaleCoord( p2.y, false ) );
-@@ -1849,7 +1836,7 @@ void PCB_IO_PADS::loadCopperShapes()
+@@ -1851,7 +1836,7 @@ void PCB_IO_PADS::loadCopperShapes()
  
                  if( p2.is_arc )
                  {
@@ -29697,7 +29936,7 @@ index 4a1fde30..27829f34 100644
  
                      PCB_ARC* arc = new PCB_ARC( m_loadBoard, &shapeArc );
  
-@@ -1881,14 +1868,14 @@ void PCB_IO_PADS::loadCopperShapes()
+@@ -1883,14 +1868,14 @@ void PCB_IO_PADS::loadCopperShapes()
  
  void PCB_IO_PADS::loadClusterGroups()
  {
@@ -29714,7 +29953,7 @@ index 4a1fde30..27829f34 100644
      {
          for( const std::string& netName : cluster.net_names )
          {
-@@ -1899,10 +1886,10 @@ void PCB_IO_PADS::loadClusterGroups()
+@@ -1901,10 +1886,10 @@ void PCB_IO_PADS::loadClusterGroups()
  
      std::map<int, PCB_GROUP*> clusterGroups;
  
@@ -29727,7 +29966,7 @@ index 4a1fde30..27829f34 100644
          m_loadBoard->Add( group );
          clusterGroups[cluster.id] = group;
      }
-@@ -1922,9 +1909,7 @@ void PCB_IO_PADS::loadClusterGroups()
+@@ -1924,9 +1909,7 @@ void PCB_IO_PADS::loadClusterGroups()
                  auto groupIt = clusterGroups.find( clusterId );
  
                  if( groupIt != clusterGroups.end() )
@@ -29737,7 +29976,7 @@ index 4a1fde30..27829f34 100644
              }
          }
      }
-@@ -1933,30 +1918,28 @@ void PCB_IO_PADS::loadClusterGroups()
+@@ -1935,30 +1918,28 @@ void PCB_IO_PADS::loadClusterGroups()
  
  void PCB_IO_PADS::loadZones()
  {
@@ -29780,7 +30019,7 @@ index 4a1fde30..27829f34 100644
      {
          if( pour_def.priority > maxPriority )
              maxPriority = pour_def.priority;
-@@ -1969,7 +1952,7 @@ void PCB_IO_PADS::loadZones()
+@@ -1971,7 +1952,7 @@ void PCB_IO_PADS::loadZones()
      std::map<std::string, std::string> hatoutToParent;
  
      // First pass: create zones from POUROUT records and build lookup maps
@@ -29789,7 +30028,7 @@ index 4a1fde30..27829f34 100644
      {
          if( pour_def.style == PADS_IO::POUR_STYLE::HATCHED )
          {
-@@ -1983,7 +1966,7 @@ void PCB_IO_PADS::loadZones()
+@@ -1985,7 +1966,7 @@ void PCB_IO_PADS::loadZones()
              continue;
          }
  
@@ -29798,7 +30037,7 @@ index 4a1fde30..27829f34 100644
              continue;
  
          PCB_LAYER_ID pourLayer = getMappedLayer( pour_def.layer );
-@@ -1992,9 +1975,8 @@ void PCB_IO_PADS::loadZones()
+@@ -1994,9 +1975,8 @@ void PCB_IO_PADS::loadZones()
          {
              if( m_reporter )
              {
@@ -29810,7 +30049,7 @@ index 4a1fde30..27829f34 100644
              }
  
              continue;
-@@ -2004,43 +1986,17 @@ void PCB_IO_PADS::loadZones()
+@@ -2006,43 +1986,17 @@ void PCB_IO_PADS::loadZones()
          zone->SetLayer( pourLayer );
  
          zone->Outline()->NewOutline();
@@ -29857,7 +30096,7 @@ index 4a1fde30..27829f34 100644
      {
          if( pour_def.style != PADS_IO::POUR_STYLE::HATCHED )
              continue;
-@@ -2058,17 +2014,14 @@ void PCB_IO_PADS::loadZones()
+@@ -2060,17 +2014,14 @@ void PCB_IO_PADS::loadZones()
  
          SHAPE_POLY_SET fillPoly;
          fillPoly.NewOutline();
@@ -29877,7 +30116,7 @@ index 4a1fde30..27829f34 100644
  
          fillPoly.Inflate( scaleSize( pour_def.width ) / 2, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_HIGH_DEF );
  
-@@ -2080,7 +2033,7 @@ void PCB_IO_PADS::loadZones()
+@@ -2082,7 +2033,7 @@ void PCB_IO_PADS::loadZones()
          // from repeated sequential operations.
          SHAPE_POLY_SET allVoids;
  
@@ -29886,7 +30125,7 @@ index 4a1fde30..27829f34 100644
          {
              if( void_def.style != PADS_IO::POUR_STYLE::VOIDOUT )
                  continue;
-@@ -2100,7 +2053,7 @@ void PCB_IO_PADS::loadZones()
+@@ -2102,7 +2053,7 @@ void PCB_IO_PADS::loadZones()
  
              SHAPE_POLY_SET voidPoly;
              voidPoly.NewOutline();
@@ -29895,7 +30134,7 @@ index 4a1fde30..27829f34 100644
              voidPoly.Inflate( scaleSize( void_def.width ) / 2, CORNER_STRATEGY::ROUND_ALL_CORNERS, ARC_HIGH_DEF );
  
              allVoids.Append( voidPoly );
-@@ -2141,10 +2094,8 @@ void PCB_IO_PADS::loadBoardOutline()
+@@ -2143,10 +2094,8 @@ void PCB_IO_PADS::loadBoardOutline()
              else
              {
                  shape->SetShape( SHAPE_T::SEGMENT );
@@ -29908,7 +30147,7 @@ index 4a1fde30..27829f34 100644
              }
  
              shape->SetWidth( scaleSize( polyline.width ) );
-@@ -2173,10 +2124,8 @@ void PCB_IO_PADS::loadBoardOutline()
+@@ -2175,10 +2124,8 @@ void PCB_IO_PADS::loadBoardOutline()
                  else
                  {
                      shape->SetShape( SHAPE_T::SEGMENT );
@@ -29921,7 +30160,7 @@ index 4a1fde30..27829f34 100644
                  }
  
                  shape->SetWidth( scaleSize( polyline.width ) );
-@@ -2188,205 +2137,22 @@ void PCB_IO_PADS::loadBoardOutline()
+@@ -2190,205 +2137,22 @@ void PCB_IO_PADS::loadBoardOutline()
  }
  
  
@@ -30130,7 +30369,7 @@ index 4a1fde30..27829f34 100644
              int radius = std::max( scaleSize( pts[0].arc.radius ), m_minObjectSize );
              shape->SetCenter( center );
              shape->SetEnd( VECTOR2I( center.x + radius, center.y ) );
-@@ -2416,10 +2182,8 @@ void PCB_IO_PADS::loadGraphicLines()
+@@ -2418,10 +2182,8 @@ void PCB_IO_PADS::loadGraphicLines()
              else
              {
                  shape->SetShape( SHAPE_T::SEGMENT );
@@ -30143,7 +30382,7 @@ index 4a1fde30..27829f34 100644
              }
  
              shape->SetWidth( scaleSize( graphic.width ) );
-@@ -2446,10 +2210,8 @@ void PCB_IO_PADS::loadGraphicLines()
+@@ -2448,10 +2210,8 @@ void PCB_IO_PADS::loadGraphicLines()
                  else
                  {
                      shape->SetShape( SHAPE_T::SEGMENT );
@@ -30156,7 +30395,7 @@ index 4a1fde30..27829f34 100644
                  }
  
                  shape->SetWidth( scaleSize( graphic.width ) );
-@@ -2461,95 +2223,18 @@ void PCB_IO_PADS::loadGraphicLines()
+@@ -2463,95 +2223,18 @@ void PCB_IO_PADS::loadGraphicLines()
  }
  
  
@@ -30252,7 +30491,7 @@ index 4a1fde30..27829f34 100644
  double PCB_IO_PADS::decalUnitScale( const std::string& aUnits ) const
  {
      if( m_parser->IsBasicUnits() )
-@@ -2568,120 +2253,19 @@ double PCB_IO_PADS::decalUnitScale( const std::string& aUnits ) const
+@@ -2570,120 +2253,19 @@ double PCB_IO_PADS::decalUnitScale( const std::string& aUnits ) const
  }
  
  
@@ -30375,7 +30614,7 @@ index 4a1fde30..27829f34 100644
  {
      aShape->SetShape( SHAPE_T::ARC );
  
-@@ -2699,214 +2283,100 @@ void PCB_IO_PADS::setPcbShapeArc( PCB_SHAPE* aShape, const PADS_IO::ARC_POINT& a
+@@ -2701,214 +2283,100 @@ void PCB_IO_PADS::setPcbShapeArc( PCB_SHAPE* aShape, const PADS_IO::ARC_POINT& a
  }
  
  
@@ -30651,7 +30890,7 @@ index 4a1fde30..27829f34 100644
  
      if( !viaDefs.empty() )
      {
-@@ -2934,14 +2404,14 @@ void PCB_IO_PADS::loadBoardSetup()
+@@ -2936,14 +2404,14 @@ void PCB_IO_PADS::loadBoardSetup()
              bds.m_ViasDimensionsList.emplace_back( scaleSize( def.size ), scaleSize( def.drill ) );
      }
  
@@ -30669,7 +30908,7 @@ index 4a1fde30..27829f34 100644
          std::shared_ptr<NETCLASS> netclass = std::make_shared<NETCLASS>( ncName );
  
          if( nc.clearance > 0 )
-@@ -2971,15 +2441,14 @@ void PCB_IO_PADS::loadBoardSetup()
+@@ -2973,15 +2441,14 @@ void PCB_IO_PADS::loadBoardSetup()
          }
      }
  
@@ -30688,7 +30927,7 @@ index 4a1fde30..27829f34 100644
          std::shared_ptr<NETCLASS> dpNetclass = std::make_shared<NETCLASS>( dpClassName );
  
          if( dp.gap > 0 )
-@@ -3006,114 +2475,8 @@ void PCB_IO_PADS::loadBoardSetup()
+@@ -3008,114 +2475,8 @@ void PCB_IO_PADS::loadBoardSetup()
          }
      }
  
@@ -30952,7 +31191,7 @@ index 7c8ec11f..449e6181 100644
 -    wxString                                    m_targetDruPath;
  };
 diff --git a/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads_binary.cpp b/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads_binary.cpp
-index 4ffab447..d665ee1c 100644
+index 70acb232..d665ee1c 100644
 --- a/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads_binary.cpp
 +++ b/engine/kicad/pcbnew/pcb_io/pads/pcb_io_pads_binary.cpp
 @@ -14,26 +14,24 @@
@@ -31052,7 +31291,7 @@ index 4ffab447..d665ee1c 100644
 +    return ownedBoard ? ownedBoard.release() : board;
 +}
  
--    std::unique_ptr<BOARD> board( aAppendToMe ? aAppendToMe : new BOARD() );
+-    std::unique_ptr<BOARD> board( aAppendToMe ? nullptr : new BOARD() );
 +
 +void PCB_IO_PADS_BINARY::loadBoard( const wxString& aFileName, BOARD& aBoard, bool aIsNewLoad,
 +                                    const std::map<std::string, UTF8>* aProperties, PROJECT* aProject )
@@ -31063,17 +31302,26 @@ index 4ffab447..d665ee1c 100644
  
      if( m_reporter )
          m_reporter->Report( _( "Starting PADS binary PCB import" ), RPT_SEVERITY_INFO );
-@@ -122,8 +149,19 @@ BOARD* PCB_IO_PADS_BINARY::LoadBoard( const wxString& aFileName, BOARD* aAppendT
+@@ -122,18 +149,19 @@ BOARD* PCB_IO_PADS_BINARY::LoadBoard( const wxString& aFileName, BOARD* aAppendT
          THROW_IO_ERROR( wxString::Format( "Error parsing PADS binary file: %s", e.what() ) );
      }
  
--    m_loadBoard = board.get();
+-    if( parser.GetParts().empty() && parser.GetBoardOutlines().empty()
+-        && parser.GetRoutes().empty() && parser.GetPours().empty() )
+-        THROW_IO_ERROR( _( "No supported PADS board geometry. Export PADS ASCII and retry." ) );
 +    m_loadBoard = &aBoard;
-     m_parser = &parser;
++    m_parser = &parser;
 +    m_converter = std::make_unique<PADS_PCB_CONVERTER>( m_loadBoard, m_reporter );
-+
+ 
+-    if( m_reporter )
+-        m_reporter->Report( _( "Partial PADS binary import. Footprints do not contain pads or pad nets. "
+-                               "Legacy placements, board outlines, copper and rules may be missing. "
+-                               "Use PADS ASCII to check against the source before fabrication." ),
+-                            RPT_SEVERITY_WARNING );
 +    wxString targetDruPath;
-+
+ 
+-    m_loadBoard = aAppendToMe ? aAppendToMe : board.get();
+-    m_parser = &parser;
 +    if( aProperties )
 +    {
 +        auto it = aProperties->find( "lixteen_target_dru_path" );
@@ -31084,7 +31332,7 @@ index 4ffab447..d665ee1c 100644
  
      try
      {
-@@ -131,18 +169,33 @@ BOARD* PCB_IO_PADS_BINARY::LoadBoard( const wxString& aFileName, BOARD* aAppendT
+@@ -141,21 +169,33 @@ BOARD* PCB_IO_PADS_BINARY::LoadBoard( const wxString& aFileName, BOARD* aAppendT
              m_progressReporter->BeginPhase( 1 );
  
          loadBoardSetup();
@@ -31107,24 +31355,27 @@ index 4ffab447..d665ee1c 100644
 +        m_converter->LoadTexts( m_parser->GetTexts() );
 +        loadCopperShapes();
          loadZones();
+-        if( !aAppendToMe && m_loadBoard->Footprints().empty() && m_loadBoard->Tracks().empty()
+-            && m_loadBoard->Drawings().empty() && !m_loadBoard->GetAreaCount() )
+-            THROW_IO_ERROR( _( "No usable objects in PADS binary file." ) );
 +        m_converter->LoadKeepouts( m_parser->GetKeepouts() );
 +        m_converter->LoadDimensions( m_parser->GetDimensions() );
- 
--        reportStatistics();
++
 +        // Appending merges into a board that already has its own rule file, so nothing would
 +        // ever load rules written beside the PADS source
 +        if( aIsNewLoad )
 +            m_converter->WriteDiffPairRules( aFileName, m_parser->GetDiffPairs(), targetDruPath );
-+
+ 
+-        reportStatistics();
 +        m_converter->ReportStatistics();
      }
      catch( ... )
      {
-@@ -151,139 +204,160 @@ BOARD* PCB_IO_PADS_BINARY::LoadBoard( const wxString& aFileName, BOARD* aAppendT
+@@ -164,138 +204,160 @@ BOARD* PCB_IO_PADS_BINARY::LoadBoard( const wxString& aFileName, BOARD* aAppendT
      }
  
      clearLoadingState();
--    return board.release();
+-    return aAppendToMe ? aAppendToMe : board.release();
  }
  
  
@@ -31225,57 +31476,57 @@ index 4ffab447..d665ee1c 100644
 +    // net classes (such as the v0x2021 dialect), where this is a no-op.
 +    const std::vector<PADS_IO::BIN_NET_CLASS_DEF>& netClasses = m_parser->GetNetClasses();
 +    const std::vector<PADS_IO::DIFF_PAIR_DEF>& diffPairs = m_parser->GetDiffPairs();
++
++    if( netClasses.empty() && diffPairs.empty() )
++        return;
++
++    std::shared_ptr<NET_SETTINGS> netSettings = m_loadBoard->GetDesignSettings().m_NetSettings;
  
 -    if( m_layer_mapping_handler )
 -        m_layerMap = m_layer_mapping_handler( inputDescs );
-+    if( netClasses.empty() && diffPairs.empty() )
-+        return;
- 
--    int copperLayerCount = m_parser->GetParameters().layer_count;
-+    std::shared_ptr<NET_SETTINGS> netSettings = m_loadBoard->GetDesignSettings().m_NetSettings;
- 
--    if( copperLayerCount < 1 )
--        copperLayerCount = 2;
 +    // Without this flag BOARD::SetProject drops the imported net classes
 +    m_loadBoard->m_LegacyNetclassesLoaded = true;
  
--    m_loadBoard->SetCopperLayerCount( copperLayerCount );
+-    int copperLayerCount = m_parser->GetParameters().layer_count;
 +    for( const PADS_IO::BIN_NET_CLASS_DEF& nc : netClasses )
 +    {
 +        if( nc.name.empty() || nc.nets.empty() )
 +            continue;
  
--    // Binary files always use BASIC units
--    m_unitConverter.SetBasicUnitsMode( true );
--    m_scaleFactor = PADS_UNIT_CONVERTER::BASIC_TO_NM;
+-    if( copperLayerCount < 1 )
+-        copperLayerCount = 2;
 +        wxString className = PADS_COMMON::ConvertText( nc.name );
  
--    m_originX = m_parser->GetParameters().origin.x;
--    m_originY = m_parser->GetParameters().origin.y;
+-    m_loadBoard->SetCopperLayerCount( copperLayerCount );
 +        if( !netSettings->HasNetclass( className ) )
 +        {
 +            std::shared_ptr<NETCLASS> kicadClass = std::make_shared<NETCLASS>( className );
  
--    // Fall back to board outline center only when the parser found no DFT origin.
--    // The DFT origin produces exact coordinate matches; overriding it shifts all parts.
--    if( m_originX == 0.0 && m_originY == 0.0 )
--    {
--        const auto& boardOutlines = m_parser->GetBoardOutlines();
+-    // Binary files always use BASIC units
+-    m_unitConverter.SetBasicUnitsMode( true );
+-    m_scaleFactor = PADS_UNIT_CONVERTER::BASIC_TO_NM;
 +            // KiCad's netclass carries one clearance and one track width; the PADS min/max
 +            // values are advisory and dropped.
 +            if( nc.hasRuleValues )
 +            {
 +                if( nc.clearance > 0 )
 +                    kicadClass->SetClearance( scaleSize( nc.clearance ) );
-+
+ 
+-    m_originX = m_parser->GetParameters().origin.x;
+-    m_originY = m_parser->GetParameters().origin.y;
 +                if( nc.trackWidth > 0 )
 +                    kicadClass->SetTrackWidth( scaleSize( nc.trackWidth ) );
 +            }
  
--        if( !boardOutlines.empty() )
+-    // Fall back to board outline center only when the parser found no DFT origin.
+-    // The DFT origin produces exact coordinate matches; overriding it shifts all parts.
+-    if( m_originX == 0.0 && m_originY == 0.0 )
+-    {
+-        const auto& boardOutlines = m_parser->GetBoardOutlines();
 +            netSettings->SetNetclass( className, kicadClass );
 +        }
-+
+ 
+-        if( !boardOutlines.empty() )
 +        // Label assignments are rebuilt from schematic labels on every connectivity pass, so a
 +        // board-side membership has to be a pattern assignment to survive
 +        for( const std::string& netname : nc.nets )
@@ -31358,7 +31609,6 @@ index 4ffab447..d665ee1c 100644
  
  void PCB_IO_PADS_BINARY::loadFootprints()
  {
--    const auto& decals = m_parser->GetPartDecals();
 -    const auto& parts = m_parser->GetParts();
 +    const std::map<std::string, PADS_IO::PART_DECAL>& decals = m_parser->GetPartDecals();
 +    const std::vector<PADS_IO::PART>&                 parts = m_parser->GetParts();
@@ -31372,7 +31622,7 @@ index 4ffab447..d665ee1c 100644
  
          KIID symbolUuid = PADS_COMMON::GenerateDeterministicUuid( padsPart.name );
          KIID_PATH path;
-@@ -291,30 +365,506 @@ void PCB_IO_PADS_BINARY::loadFootprints()
+@@ -303,27 +365,503 @@ void PCB_IO_PADS_BINARY::loadFootprints()
          footprint->SetPath( path );
  
          std::string decalName = padsPart.decal;
@@ -31491,10 +31741,10 @@ index 4ffab447..d665ee1c 100644
 +        }
 +
 +        m_partFootprints.push_back( footprint );
-     }
- }
- 
- 
++    }
++}
++
++
 +void PCB_IO_PADS_BINARY::buildPad( FOOTPRINT* aFootprint, const PADS_IO::PART_DECAL& aDecal, size_t aTermIdx,
 +                                   const EDA_ANGLE& aPartOrient )
 +{
@@ -31797,7 +32047,7 @@ index 4ffab447..d665ee1c 100644
 +    {
 +        VECTOR2I ovalSize( scaledPadSize( aLayer.sizeB ), scaledPadSize( aLayer.sizeA ) );
 +        aPad->SetSize( aKiCadLayer, ovalSize );
-+    }
+     }
 +    else if( aLayer.shape == "RF" )
 +    {
 +        VECTOR2I rectSize( scaledPadSize( aLayer.sizeB ), scaledPadSize( aLayer.sizeA ) );
@@ -31882,13 +32132,10 @@ index 4ffab447..d665ee1c 100644
 +    VECTOR2I end = scalePoint( aCurr.x, aCurr.y );
 +
 +    aShape->SetArcGeometry( start, mid, end );
-+}
-+
-+
- void PCB_IO_PADS_BINARY::loadBoardOutline()
- {
-     for( const PADS_IO::POLYLINE& polyline : m_parser->GetBoardOutlines() )
-@@ -333,11 +883,18 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
+ }
+ 
+ 
+@@ -345,11 +883,18 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
                  continue;
  
              PCB_SHAPE* shape = new PCB_SHAPE( m_loadBoard );
@@ -31912,7 +32159,7 @@ index 4ffab447..d665ee1c 100644
              shape->SetWidth( scaleSize( polyline.width ) );
              shape->SetLayer( Edge_Cuts );
              m_loadBoard->Add( shape );
-@@ -348,17 +905,23 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
+@@ -360,17 +905,23 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
              const PADS_IO::ARC_POINT& pLast = pts.back();
              const PADS_IO::ARC_POINT& pFirst = pts.front();
  
@@ -31943,7 +32190,7 @@ index 4ffab447..d665ee1c 100644
                  shape->SetWidth( scaleSize( polyline.width ) );
                  shape->SetLayer( Edge_Cuts );
                  m_loadBoard->Add( shape );
-@@ -368,22 +931,84 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
+@@ -380,22 +931,84 @@ void PCB_IO_PADS_BINARY::loadBoardOutline()
  }
  
  
@@ -32032,7 +32279,7 @@ index 4ffab447..d665ee1c 100644
          }
  
          for( const auto& track_def : route.tracks )
-@@ -393,53 +1018,60 @@ void PCB_IO_PADS_BINARY::loadTracksAndVias()
+@@ -405,53 +1018,60 @@ void PCB_IO_PADS_BINARY::loadTracksAndVias()
  
              PCB_LAYER_ID track_layer = getMappedLayer( track_def.layer );
  
@@ -32089,14 +32336,14 @@ index 4ffab447..d665ee1c 100644
 -                VECTOR2I end( scaleCoord( p2.x, true ), scaleCoord( p2.y, false ) );
 +                VECTOR2I start = scalePoint( p1.x, p1.y );
 +                VECTOR2I end = scalePoint( p2.x, p2.y );
- 
--                if( ( start - end ).EuclideanNorm() < 1000 )
++
 +                // Route-cell endpoints retain quantization residue that the PADS writer
 +                // collapses when exporting the same route to ASCII.
 +                constexpr int MIN_ROUTE_LENGTH = 500;
 +                int64_t deltaX = static_cast<int64_t>( end.x ) - start.x;
 +                int64_t deltaY = static_cast<int64_t>( end.y ) - start.y;
-+
+ 
+-                if( ( start - end ).EuclideanNorm() < 1000 )
 +                if( deltaX * deltaX + deltaY * deltaY < MIN_ROUTE_LENGTH * MIN_ROUTE_LENGTH )
                      continue;
  
@@ -32115,7 +32362,7 @@ index 4ffab447..d665ee1c 100644
  
                      PCB_ARC* arc = new PCB_ARC( m_loadBoard, &shapeArc );
  
-@@ -468,89 +1100,122 @@ void PCB_IO_PADS_BINARY::loadTracksAndVias()
+@@ -480,89 +1100,122 @@ void PCB_IO_PADS_BINARY::loadTracksAndVias()
  
          for( const auto& via_def : route.vias )
          {
@@ -32124,10 +32371,10 @@ index 4ffab447..d665ee1c 100644
 -
 -            if( placedThroughVias.count( std::make_pair( pos.x, pos.y ) ) )
 -                continue;
--
--            placedThroughVias.insert( std::make_pair( pos.x, pos.y ) );
 +            VECTOR2I pos = scalePoint( via_def.location.x, via_def.location.y );
  
+-            placedThroughVias.insert( std::make_pair( pos.x, pos.y ) );
+-
 -            PCB_VIA* via = new PCB_VIA( m_loadBoard );
 +            std::unique_ptr<PCB_VIA> via = std::make_unique<PCB_VIA>( m_loadBoard );
  
@@ -32213,10 +32460,10 @@ index 4ffab447..d665ee1c 100644
 -        PCB_LAYER_ID textLayer = getMappedLayer( pads_text.layer );
 +        if( !copper.filled || copper.is_cutout || copper.outline.size() < 3 )
 +            continue;
++
++        PCB_LAYER_ID layer = getMappedLayer( copper.layer );
  
 -        if( textLayer == UNDEFINED_LAYER )
-+        PCB_LAYER_ID layer = getMappedLayer( copper.layer );
-+
 +        if( layer == UNDEFINED_LAYER )
          {
              if( m_reporter )
@@ -32241,23 +32488,23 @@ index 4ffab447..d665ee1c 100644
 -        int charWidth =
 -                static_cast<int>( scaledSize * ADVANCED_CFG::GetCfg().m_PadsPcbTextWidthScale );
 -        text->SetTextSize( VECTOR2I( charWidth, charHeight ) );
--
++        SHAPE_LINE_CHAIN outline;
+ 
 -        if( pads_text.width > 0 )
 -            text->SetTextThickness( scaleSize( pads_text.width ) );
-+        SHAPE_LINE_CHAIN outline;
++        for( const PADS_IO::ARC_POINT& pt : copper.outline )
++            outline.Append( scalePoint( pt.x, pt.y ) );
  
 -        EDA_ANGLE textAngle( pads_text.rotation, DEGREES_T );
 -        text->SetTextAngle( textAngle );
-+        for( const PADS_IO::ARC_POINT& pt : copper.outline )
-+            outline.Append( scalePoint( pt.x, pt.y ) );
++        outline.SetClosed( true );
  
 -        VECTOR2I pos( scaleCoord( pads_text.location.x, true ),
 -                      scaleCoord( pads_text.location.y, false ) );
 -        VECTOR2I textShift( -ADVANCED_CFG::GetCfg().m_PadsTextAnchorOffsetNm, 0 );
 -        RotatePoint( textShift, textAngle );
 -        text->SetPosition( pos + textShift );
-+        outline.SetClosed( true );
- 
+-
 -        if( pads_text.hjust == "LEFT" )
 -            text->SetHorizJustify( GR_TEXT_H_ALIGN_LEFT );
 -        else if( pads_text.hjust == "RIGHT" )
@@ -32294,7 +32541,7 @@ index 4ffab447..d665ee1c 100644
      }
  }
  
-@@ -570,20 +1235,39 @@ void PCB_IO_PADS_BINARY::loadZones()
+@@ -582,20 +1235,39 @@ void PCB_IO_PADS_BINARY::loadZones()
  
      for( const auto& pour_def : pours )
      {
@@ -32336,7 +32583,7 @@ index 4ffab447..d665ee1c 100644
          ZONE* zone = new ZONE( m_loadBoard );
          zone->SetLayer( pourLayer );
  
-@@ -591,7 +1275,7 @@ void PCB_IO_PADS_BINARY::loadZones()
+@@ -603,7 +1275,7 @@ void PCB_IO_PADS_BINARY::loadZones()
  
          for( const auto& pt : pour_def.points )
          {
@@ -32345,7 +32592,7 @@ index 4ffab447..d665ee1c 100644
          }
  
          if( zone->GetNumCorners() == 0 )
-@@ -600,67 +1284,15 @@ void PCB_IO_PADS_BINARY::loadZones()
+@@ -612,67 +1284,15 @@ void PCB_IO_PADS_BINARY::loadZones()
              continue;
          }
  
@@ -32416,7 +32663,7 @@ index 4ffab447..d665ee1c 100644
  {
      std::map<wxString, PCB_LAYER_ID> layerMap;
  
-@@ -671,71 +1303,11 @@ std::map<wxString, PCB_LAYER_ID> PCB_IO_PADS_BINARY::DefaultLayerMappingCallback
+@@ -683,71 +1303,11 @@ std::map<wxString, PCB_LAYER_ID> PCB_IO_PADS_BINARY::DefaultLayerMappingCallback
  }
  
  
@@ -32704,10 +32951,10 @@ index 1e9c12c2..e3b0b7a8 100644
          return failure( wxString::Format( _( "Unable to determine file format for '%s'\n" ),
                                            job->m_inputFile ) );
 diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
-index bc190f7e..364ebe72 100644
+index 6a5cafae..f3c1f4c1 100644
 --- a/src/lixteen/CMakeLists.txt
 +++ b/src/lixteen/CMakeLists.txt
-@@ -148,41 +148,78 @@ if(_lixteen_standalone)
+@@ -149,41 +149,78 @@ if(_lixteen_standalone)
          sch/sch_titleblock_engine.cpp
          sch/sch_module_repeat_engine.cpp
      )
@@ -32808,36 +33055,38 @@ index bc190f7e..364ebe72 100644
      if(TARGET pcbcommon)
          target_link_libraries(pcbcommon PUBLIC lixteen_core)
      endif()
-@@ -190,6 +227,28 @@ endif()
+@@ -191,6 +228,30 @@ endif()
  
  if(WIN32)
-     target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version Dbghelp)
+     target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version Dbghelp Ole32 Shell32 Uuid)
 +elseif(APPLE)
++    enable_language(OBJCXX)
++    target_sources(lixteen_core PRIVATE workbench/recent_project_macos.mm)
 +    find_library(LIXTEEN_SECURITY_FRAMEWORK Security REQUIRED)
 +    find_library(LIXTEEN_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
 +    find_library(LIXTEEN_CFNETWORK_FRAMEWORK CFNetwork REQUIRED)
++    find_library(LIXTEEN_FOUNDATION_FRAMEWORK Foundation REQUIRED)
 +    target_link_libraries(lixteen_core PUBLIC
 +        ${LIXTEEN_SECURITY_FRAMEWORK}
 +        ${LIXTEEN_COREFOUNDATION_FRAMEWORK}
 +        ${LIXTEEN_CFNETWORK_FRAMEWORK}
++        ${LIXTEEN_FOUNDATION_FRAMEWORK}
 +        iconv
 +    )
 +    if(_lixteen_standalone)
 +        find_library(LIXTEEN_AVFOUNDATION_FRAMEWORK AVFoundation REQUIRED)
 +        find_library(LIXTEEN_COREMEDIA_FRAMEWORK CoreMedia REQUIRED)
 +        find_library(LIXTEEN_COREVIDEO_FRAMEWORK CoreVideo REQUIRED)
-+        find_library(LIXTEEN_FOUNDATION_FRAMEWORK Foundation REQUIRED)
 +        target_link_libraries(lixteen_core PUBLIC
 +            ${LIXTEEN_AVFOUNDATION_FRAMEWORK}
 +            ${LIXTEEN_COREMEDIA_FRAMEWORK}
 +            ${LIXTEEN_COREVIDEO_FRAMEWORK}
-+            ${LIXTEEN_FOUNDATION_FRAMEWORK}
 +        )
 +    endif()
  endif()
  
  if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
-@@ -339,6 +398,9 @@ if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixt
+@@ -340,6 +401,9 @@ if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixt
                      "${CMAKE_BINARY_DIR}/kicad/WebView2Loader.dll"
              )
          endif()
@@ -32847,7 +33096,7 @@ index bc190f7e..364ebe72 100644
      endif()
  endif()
  
-@@ -365,6 +427,27 @@ else()
+@@ -366,6 +430,27 @@ else()
      target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
  endif()
  target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
@@ -39781,10 +40030,10 @@ index 00000000..b853cee2
 +    return 2;
 +}
 diff --git a/src/lixteen/import/import_orchestrator.cpp b/src/lixteen/import/import_orchestrator.cpp
-index 6505e7d6..4113cd2c 100644
+index aa35bc4a..cbc9381b 100644
 --- a/src/lixteen/import/import_orchestrator.cpp
 +++ b/src/lixteen/import/import_orchestrator.cpp
-@@ -10,6 +10,10 @@
+@@ -11,6 +11,10 @@
  #define NOMINMAX
  #endif
  #include <windows.h>
@@ -39795,7 +40044,7 @@ index 6505e7d6..4113cd2c 100644
  #endif
  
  #include <algorithm>
-@@ -287,6 +291,82 @@ std::string DecodeRawBytesToUtf8(std::span<const std::uint8_t> raw)
+@@ -288,6 +292,82 @@ std::string DecodeRawBytesToUtf8(std::span<const std::uint8_t> raw)
              return decoded;
          }
      }
@@ -39878,7 +40127,7 @@ index 6505e7d6..4113cd2c 100644
  #endif
      return std::string(sv);
  }
-@@ -1279,6 +1359,15 @@ bool IsUserProfileRootDirectory(const std::filesystem::path& norm)
+@@ -1280,6 +1360,15 @@ bool IsUserProfileRootDirectory(const std::filesystem::path& norm)
              }
          }
      }
@@ -39894,7 +40143,7 @@ index 6505e7d6..4113cd2c 100644
  #endif
      const std::filesystem::path parent = StripTrailingSeparator(norm.parent_path());
      if (parent.empty())
-@@ -1337,7 +1426,11 @@ bool IsUnsafeBroadDirectory(const std::filesystem::path& dir)
+@@ -1338,7 +1427,11 @@ bool IsUnsafeBroadDirectory(const std::filesystem::path& dir)
              return true;
          }
      }
@@ -39907,7 +40156,7 @@ index 6505e7d6..4113cd2c 100644
      {
          return true;
      }
-@@ -1859,7 +1952,9 @@ bool IsSameDesignFamily(DesignFormat a, DesignFormat b) noexcept
+@@ -1880,7 +1973,9 @@ bool IsSameDesignFamily(DesignFormat a, DesignFormat b) noexcept
  {
      return (a == b) ||
             (a == DesignFormat::OrCadSchematic && b == DesignFormat::CadenceAllegro) ||
@@ -39918,7 +40167,27 @@ index 6505e7d6..4113cd2c 100644
  }
  
  bool TryResolveCrossDirManifestDoc(
-@@ -2453,6 +2548,36 @@ FormatDetectionResult DetectFormatFromBuffer(
+@@ -2416,19 +2511,6 @@ FormatDetectionResult DetectFormatFromBuffer(
+ {
+     const std::string ext_lower = ExtensionLower(file_name_hint);
+ 
+-    // PADS binary and several unrelated board formats share the .pcb suffix.
+-    // Require a complete directory in the probe. The file probe also checks the footer.
+-    if (header.size() >= 4 && header[0] == 0 && header[1] == 0xff && header[3] == 0x20)
+-    {
+-        const auto version = header[2];
+-        if (version != 0x21 && version != 0x25 && version != 0x26 && version != 0x27)
+-            return {DesignFormat::Unknown, false, "暂不支持此 PADS 二进制版本，请导出 PADS ASCII 后重试", ArtifactRole::Unknown};
+-        const size_t directoryEnd = 10 + (version == 0x21 ? 73 : 74) * 16;
+-        if (header.size() < directoryEnd)
+-            return {DesignFormat::Unknown, false, "PADS 数据目录不完整", ArtifactRole::Unknown};
+-        return {DesignFormat::PadsBinary, true, "PADS Layout binary board", ArtifactRole::Pcb};
+-    }
+-
+     // 1. OLE2 Compound File Binary (Altium vs OrCAD vs Office noise)
+     if (StartsWithBytes(header, kOle2Magic))
+     {
+@@ -2488,6 +2570,36 @@ FormatDetectionResult DetectFormatFromBuffer(
          }
      }
  
@@ -39955,7 +40224,7 @@ index 6505e7d6..4113cd2c 100644
      constexpr std::size_t kMaxManifestScanBytes = 256 * 1024;
      const std::string text_scan = ExtractTrimmedAsciiPrefix(header, kMaxManifestScanBytes);
      if (text_scan.empty())
-@@ -2683,9 +2808,22 @@ FormatDetectionResult DetectFormatFromFile(const std::filesystem::path& file_pat
+@@ -2749,9 +2861,22 @@ FormatDetectionResult DetectFormatFromFile(const std::filesystem::path& file_pat
                          StartsWithBytes(buf, kZipEmptyMagic) ||
                          StartsWithBytes(buf, kZipSpannedMagic);
      const bool is_allegro = HasAllegroBinaryMagic(buf);
@@ -39979,7 +40248,7 @@ index 6505e7d6..4113cd2c 100644
      {
          buf.resize(static_cast<std::size_t>(file_size));
          file.seekg(0, std::ios::beg);
-@@ -2704,7 +2842,7 @@ FormatDetectionResult DetectFormatFromFile(const std::filesystem::path& file_pat
+@@ -2770,7 +2895,7 @@ FormatDetectionResult DetectFormatFromFile(const std::filesystem::path& file_pat
              buf.resize(static_cast<std::size_t>(file.gcount()));
          }
      }
@@ -39988,15 +40257,16 @@ index 6505e7d6..4113cd2c 100644
      {
          const bool has_utf16_bom =
              buf.size() >= 2 &&
-@@ -3500,6 +3638,7 @@ DiscoveredImportProject DiscoverImportSource(const std::filesystem::path& source
+@@ -3568,7 +3693,7 @@ DiscoveredImportProject DiscoverImportSource(const std::filesystem::path& source
          case DesignFormat::EasyEdaPro:      return bonus + 85;
          case DesignFormat::OrCadSchematic:  return bonus + 80;
          case DesignFormat::CadenceAllegro:  return bonus + 75;
+-        case DesignFormat::PadsBinary:
 +        case DesignFormat::PadsBinary:      return bonus + 72;
          case DesignFormat::PadsAscii:       return bonus + 70;
          case DesignFormat::EagleXml:        return bonus + 65;
          case DesignFormat::EasyEdaStandard: return bonus + 60;
-@@ -3579,7 +3718,8 @@ DiscoveredImportProject DiscoverImportSource(const std::filesystem::path& source
+@@ -3648,7 +3773,8 @@ DiscoveredImportProject DiscoverImportSource(const std::filesystem::path& source
      {
          const bool compatible =
              (vf.det.format == chosen) ||
@@ -40006,7 +40276,7 @@ index 6505e7d6..4113cd2c 100644
          if (!compatible)
          {
              result.ignored_noise_notes.push_back(
-@@ -3779,7 +3919,9 @@ DiscoveredImportProject DiscoverImportSource(const std::filesystem::path& source
+@@ -3848,7 +3974,9 @@ DiscoveredImportProject DiscoverImportSource(const std::filesystem::path& source
          {
              const auto adet = DetectFormatFromFile(aux);
              if (adet.magic_confirmed && adet.role == ArtifactRole::Pcb &&
@@ -40017,34 +40287,40 @@ index 6505e7d6..4113cd2c 100644
              {
                  dir_pcbs.push_back(aux);
              }
-@@ -3961,6 +4103,7 @@ DiscoveredImportProject DiscoverImportSources(const std::vector<std::filesystem:
+@@ -4051,7 +4179,7 @@ try
          case DesignFormat::EasyEdaPro:      return bonus + 85;
          case DesignFormat::OrCadSchematic:  return bonus + 80;
          case DesignFormat::CadenceAllegro:  return bonus + 75;
+-        case DesignFormat::PadsBinary:
 +        case DesignFormat::PadsBinary:      return bonus + 72;
          case DesignFormat::PadsAscii:       return bonus + 70;
          case DesignFormat::EagleXml:        return bonus + 65;
          case DesignFormat::EasyEdaStandard: return bonus + 60;
-@@ -4369,6 +4512,7 @@ std::string_view FormatDisplayName(DesignFormat format) noexcept
+@@ -4448,8 +4576,8 @@ std::string_view FormatDisplayName(DesignFormat format) noexcept
+     case DesignFormat::EasyEdaPro:      return "EasyEDA Pro / 嘉立创专业版";
      case DesignFormat::OrCadSchematic:  return "OrCAD Capture";
      case DesignFormat::CadenceAllegro:  return "Cadence Allegro";
+-    case DesignFormat::PadsBinary:      return "Mentor PADS Layout (.pcb)";
      case DesignFormat::PadsAscii:       return "Mentor PADS ASCII";
-+    case DesignFormat::PadsBinary:      return "Mentor PADS Binary";
++    case DesignFormat::PadsBinary:      return "Mentor PADS Binary (.pcb/.sch)";
      case DesignFormat::EagleXml:        return "Autodesk Eagle XML";
      case DesignFormat::CadstarArchive:  return "Zuken CADSTAR Archive";
      case DesignFormat::Unknown:         return "Unknown";
 diff --git a/src/lixteen/include/lixteen/import/import_orchestrator.h b/src/lixteen/include/lixteen/import/import_orchestrator.h
-index 60c7c8e1..b763fc54 100644
+index a798b6f5..76b7ce86 100644
 --- a/src/lixteen/include/lixteen/import/import_orchestrator.h
 +++ b/src/lixteen/include/lixteen/import/import_orchestrator.h
-@@ -21,6 +21,7 @@ enum class DesignFormat
+@@ -22,9 +22,9 @@ enum class DesignFormat
      OrCadSchematic,
      CadenceAllegro,
      PadsAscii,
 +    PadsBinary,
      EagleXml,
      CadstarArchive,
+-    PadsBinary,
  };
+ 
+ enum class ArtifactRole
 diff --git a/src/lixteen/kicad_wb/ai_settings/ai_settings_cli_providers.cpp b/src/lixteen/kicad_wb/ai_settings/ai_settings_cli_providers.cpp
 index 218537a3..1ea97d4c 100644
 --- a/src/lixteen/kicad_wb/ai_settings/ai_settings_cli_providers.cpp
@@ -40953,10 +41229,10 @@ index 938d16ee..9445eeca 100644
      (void)aWin;
      (void)aRoundedCorners;
 diff --git a/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp b/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp
-index d8947ddf..a4ea0bea 100644
+index 012dbdd1..64f405bf 100644
 --- a/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_drc_config_dialog.cpp
-@@ -120,7 +120,7 @@ public:
+@@ -123,7 +123,7 @@ public:
          if (!aTooltip.empty())
              SetToolTip(wxString::FromUTF8(aTooltip));
  
@@ -40965,7 +41241,7 @@ index d8947ddf..a4ea0bea 100644
          dc.SetFont(LixteenMakeRoleFont(LIXTEEN_FONT_ROLE::CONTROL, wxFONTWEIGHT_SEMIBOLD));
          int tw = 0, th = 0;
          dc.GetTextExtent(m_label, &tw, &th);
-@@ -647,7 +647,9 @@ void LixteenDrcConfigDialog::syncGroupsScrollLayout()
+@@ -636,7 +636,9 @@ void LixteenDrcConfigDialog::syncGroupsScrollLayout()
      if (!sz)
          return;
  
@@ -42494,10 +42770,10 @@ index a41f0ba6..f025937e 100644
  
  void LIXTEEN_SERVER_GIT_DIALOG::pickServerKindMenu()
 diff --git a/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp b/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
-index 083afe95..1bf82a52 100644
+index e4ddcdbb..8f865ae3 100644
 --- a/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_settings_center_dialog.cpp
-@@ -2184,15 +2184,29 @@ private:
+@@ -2185,15 +2185,29 @@ private:
              wxBoxSizer* body = nullptr;
              auto* page = MakeSettingsScrollPage(
                  m_pageBook, wxString::FromUTF8("AI 助手与模型设置"),
@@ -42529,7 +42805,7 @@ index 083afe95..1bf82a52 100644
              auto* c1 = AddSettingsCard(page, body, wxString::FromUTF8("模型服务与 API 接口"), c1s, aiBadge);
  
              m_aiProviderSeg = new MacSegmentedControl(
-@@ -2261,7 +2275,13 @@ private:
+@@ -2262,7 +2276,13 @@ private:
              keyRow->Add(btnKeys, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(8));
              keyRow->Add(btnFullAi, 0, wxALIGN_CENTER_VERTICAL);
              AddSettingRowWithSizer(c1, c1s, wxString::FromUTF8("API Key 安全凭据管理"),
@@ -42543,7 +42819,7 @@ index 083afe95..1bf82a52 100644
  
              wxBoxSizer* c2s = nullptr;
              auto* c2 = AddSettingsCard(page, body, wxString::FromUTF8("AI 协作行为与安全边界"), c2s);
-@@ -2481,7 +2501,13 @@ private:
+@@ -2482,7 +2502,13 @@ private:
                  btn->SetMinHeightDip(27);
                  btn->Bind(wxEVT_BUTTON, [this, aOutTc, aDlgTitle](wxCommandEvent&) {
                      wxFileDialog fd(this, aDlgTitle, wxEmptyString, aOutTc->GetValue(),
@@ -42557,7 +42833,7 @@ index 083afe95..1bf82a52 100644
                                      wxFD_OPEN | wxFD_FILE_MUST_EXIST);
                      if (fd.ShowModal() == wxID_OK) aOutTc->SetValue(fd.GetPath());
                  });
-@@ -2560,12 +2586,33 @@ private:
+@@ -2561,12 +2587,33 @@ private:
  
              auto* pyRow = new wxBoxSizer(wxHORIZONTAL);
              m_pythonPathInput = MakeSequoiaTextInput(c2, cfg ? cfg->m_Api.python_interpreter : wxString(),
@@ -42592,7 +42868,7 @@ index 083afe95..1bf82a52 100644
                  if (!found.IsEmpty())
                  {
                      m_pythonPathInput->SetValue(found);
-@@ -2582,7 +2629,11 @@ private:
+@@ -2583,7 +2630,11 @@ private:
              btnBrowsePy->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
                  wxFileDialog fd(this, wxString::FromUTF8("选择 Python 3 解释器"), wxEmptyString,
                                  m_pythonPathInput->GetValue(),
@@ -42668,6 +42944,30 @@ index 07edb8d1..4d9134af 100644
      Refresh();
  }
  
+diff --git a/src/lixteen/kicad_wb/lixteen_update_dialog.cpp b/src/lixteen/kicad_wb/lixteen_update_dialog.cpp
+index b20d0466..a916e610 100644
+--- a/src/lixteen/kicad_wb/lixteen_update_dialog.cpp
++++ b/src/lixteen/kicad_wb/lixteen_update_dialog.cpp
+@@ -456,6 +456,19 @@ void LixteenUpdateDialog::applyCheckResult(const lixteen::update::UpdateCheckRes
+                 ? ("v" + m_options.current_version + " (热补丁 #" +
+                    std::to_string(m_options.current_hotfix_rev) + ")")
+                 : ("v" + m_options.current_version);
++        if (!aResult.error_message.empty())
++        {
++            m_statusBadge->SetBadge(wxString::FromUTF8("暂无本机安装包"), MacBadgeTone::Neutral, true);
++            std::string text = "当前已安装 ViaLeap " + curVerDisp + "。\n\n" + aResult.error_message;
++            if (!aResult.manifest.notes.empty())
++            {
++                text += "\n\n上游新版本 (v" + verInfo + ") 说明：\n" + aResult.manifest.notes;
++            }
++            m_notesCtrl->SetValue(wxString::FromUTF8(text));
++            m_progressLbl->SetLabel(wxString::FromUTF8("官方更新源暂未发布适用当前平台的安装包"));
++            setState(State::UpToDate);
++            return;
++        }
+         m_statusBadge->SetBadge(wxString::FromUTF8("已是最新"), MacBadgeTone::Success, true);
+         std::string text = "当前已安装 ViaLeap " + curVerDisp + "，已是最新正式版本。";
+         const auto curSemVer    = lixteen::update::ParseSemVer(m_options.current_version);
 diff --git a/src/lixteen/kicad_wb/lixteen_webview_shared.h b/src/lixteen/kicad_wb/lixteen_webview_shared.h
 index 588d55f8..124a8155 100644
 --- a/src/lixteen/kicad_wb/lixteen_webview_shared.h
@@ -42749,6 +43049,46 @@ index 588d55f8..124a8155 100644
  #endif
  }
  
+diff --git a/src/lixteen/kicad_wb/lixteen_welcome_panel.cpp b/src/lixteen/kicad_wb/lixteen_welcome_panel.cpp
+index 83c33d77..f7c79f4d 100644
+--- a/src/lixteen/kicad_wb/lixteen_welcome_panel.cpp
++++ b/src/lixteen/kicad_wb/lixteen_welcome_panel.cpp
+@@ -1543,13 +1543,23 @@ void LIXTEEN_WELCOME_PANEL::recycleRecentProject(const wxString& path)
+     }
+ 
+     SequoiaActionDialogSpec spec;
++#ifdef __APPLE__
++    spec.title = "将工程数据移到废纸篓？";
++    spec.message = wxFileName(path).GetPath().ToStdString(wxConvUTF8)
++                   + "\n\n以下 " + std::to_string(plan.files.size()) + " 个文件将移到废纸篓：\n";
++#else
+     spec.title = "将工程数据移到回收站？";
+     spec.message = wxFileName(path).GetPath().ToStdString(wxConvUTF8)
+                    + "\n\n以下 " + std::to_string(plan.files.size()) + " 个文件将移到 Windows 回收站：\n";
++#endif
+     for (const auto& file : plan.files)
+         spec.message += "\n•  " + wxString(file.path.filename().wstring()).ToStdString(wxConvUTF8);
+     spec.message += "\n\n同时移除最近记录。保留所在文件夹、其他文件、备份和外部导入原件。";
++#ifdef __APPLE__
++    spec.primary_label = "移到废纸篓";
++#else
+     spec.primary_label = "移到回收站";
++#endif
+     spec.primary_variant = MacButtonVariant::DangerSoft;
+     spec.default_to_cancel = true;
+     m_recycling = true;
+@@ -1561,7 +1571,11 @@ void LIXTEEN_WELCOME_PANEL::recycleRecentProject(const wxString& path)
+         if (error.empty())
+             removeRecentRecord(path, false);
+         else
++#ifdef __APPLE__
++            ShowSequoiaNotice(this, "移到废纸篓未完成", error, SequoiaDialogIcon::Warning);
++#else
+             ShowSequoiaNotice(this, "移到回收站未完成", error, SequoiaDialogIcon::Warning);
++#endif
+     }
+     m_recycling = false;
+ }
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp b/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
 index 9003a88c..66acb4c5 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_ai.cpp
@@ -42938,10 +43278,10 @@ index 9003a88c..66acb4c5 100644
      m_mcpIpcServer.Stop();
  }
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp b/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp
-index 7a44a1d1..18dc44ff 100644
+index 6ff6a5cd..ebca02fe 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_diagnostics_sim.cpp
-@@ -63,13 +63,15 @@ void AppendRigidFlexDrcEntries(KICAD_MANAGER_FRAME*
+@@ -43,13 +43,15 @@ void AppendRigidFlexDrcEntries(KICAD_MANAGER_FRAME*
      if (!aManagerFrame || !aManagerFrame->IsProjectActive())
          return;
  
@@ -42959,7 +43299,31 @@ index 7a44a1d1..18dc44ff 100644
      }
      else
      {
-@@ -611,8 +613,11 @@ bool LIXTEEN_WORKBENCH_HOST::BuildLiveSimBoardSnapshot(lixteen::sim::SimBoardSna
+@@ -238,14 +240,22 @@ std::string LIXTEEN_WORKBENCH_HOST::LastDrcRunRecord()
+         return m_lastDrcRecord;
+     auto* frame = dynamic_cast<PCB_BASE_FRAME*>(LoadedPlayer(FRAME_PCB_EDITOR));
+     BOARD* board = frame ? frame->GetBoard() : nullptr;
++#ifdef _WIN32
+     const auto rules = std::filesystem::u8path(record.at("rules_path").get<std::string>());
++#else
++    const std::filesystem::path rules(record.at("rules_path").get<std::string>());
++#endif
+     std::error_code ec;
+     const auto stamp = std::filesystem::last_write_time(rules, ec);
++    const std::int64_t rulesRev =
++        ec ? 0LL
++           : static_cast<std::int64_t>(
++                 std::chrono::duration_cast<std::chrono::nanoseconds>(stamp.time_since_epoch()).count());
+     const bool stale = !board || !m_managerFrame || !m_managerFrame->IsProjectActive() ||
+             record.at("project") != m_managerFrame->GetProjectFileName().ToStdString(wxConvUTF8) ||
+             record.at("board") != board->GetFileName().ToStdString(wxConvUTF8) ||
+             record.at("board_revision") != board->GetTimeStamp() ||
+-            record.at("rules_revision") != (ec ? 0 : stamp.time_since_epoch().count());
++            record.at("rules_revision") != rulesRev;
+     record["stale"] = stale;
+     if (stale)
+     {
+@@ -656,8 +666,11 @@ bool LIXTEEN_WORKBENCH_HOST::BuildLiveSimBoardSnapshot(lixteen::sim::SimBoardSna
              }
          }
      }
@@ -43835,7 +44199,7 @@ index 56f6bf55..18c07a41 100644
                      it != m_pendingCrossProbe.end() && !it->second.empty())
                  {
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host.h b/src/lixteen/kicad_wb/lixteen_workbench_host.h
-index 1715c55a..e59d9e72 100644
+index 6746a8dc..55ed55ee 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host.h
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host.h
 @@ -119,6 +119,7 @@ public:
@@ -43856,7 +44220,7 @@ index 1715c55a..e59d9e72 100644
  };
  
  
-@@ -929,6 +933,7 @@ public:
+@@ -931,6 +935,7 @@ public:
      void OnManagerIdle();
      void SetAppClosing(bool aClosing) { m_appClosing = aClosing; }
      bool IsAppClosing() const { return m_appClosing; }
@@ -43864,8 +44228,8 @@ index 1715c55a..e59d9e72 100644
      void PrepareForWindowDestroy();
  
  
-@@ -992,7 +997,7 @@ private:
-     friend struct LixteenAgentToolHandlers;
+@@ -995,7 +1000,7 @@ private:
+     bool switchWorkspaceProjectImpl(const std::filesystem::path& aProjectFile, bool aRestoreLastDoc);
      wxString computeTabLabel(KIWAY_PLAYER* aPlayer, FRAME_T aFrameType) const;
      int findTabIndex(wxWindow* aPage) const;
 -    bool openOrEnsurePlayer(FRAME_T aFrameType, bool aFocusTab);
@@ -43874,10 +44238,10 @@ index 1715c55a..e59d9e72 100644
      void syncEmbeddedPlayerTheme(KIWAY_PLAYER* aPlayer, bool aDark);
      void flushPlayerThemeIfNeeded(KIWAY_PLAYER* aPlayer);
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_host_helpers.cpp b/src/lixteen/kicad_wb/lixteen_workbench_host_helpers.cpp
-index ab2f9235..29685b34 100644
+index add98476..05bf1b0e 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_host_helpers.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_host_helpers.cpp
-@@ -194,14 +194,19 @@ bool IsDescendantOf(wxWindow* candidate, wxWindow* ancestor)
+@@ -203,14 +203,19 @@ bool IsDescendantOf(wxWindow* candidate, wxWindow* ancestor)
  std::filesystem::path FindMcpServerExePath()
  {
      std::error_code ec;
@@ -43902,7 +44266,7 @@ index ab2f9235..29685b34 100644
      };
  
      for (const auto& c : candidates)
-@@ -211,7 +216,7 @@ std::filesystem::path FindMcpServerExePath()
+@@ -220,7 +225,7 @@ std::filesystem::path FindMcpServerExePath()
              return std::filesystem::weakly_canonical(c, ec);
          }
      }
@@ -43912,20 +44276,20 @@ index ab2f9235..29685b34 100644
  
  bool CaptureWindowToPng(wxWindow* aTopWnd, wxWindow* aTargetWnd, const std::filesystem::path& aOutPath)
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
-index 2670f7e4..4cfe6285 100644
+index 525e068f..1b96baec 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_import_update.cpp
-@@ -5,6 +5,9 @@
- #include <wx/graphics.h>
- #include <wx/image.h>
- #include <file_history.h>
+@@ -11,6 +11,9 @@
+ #include <wildcards_and_files_ext.h>
+ #include <future>
+ #include <thread>
 +#ifndef __WXMSW__
 +#include <unistd.h>
 +#endif
  
  using namespace lixteen::wb::host_detail;
  
-@@ -20,6 +23,7 @@ SCH_IO_MGR::SCH_FILE_T MapSchImportPlugin(lixteen::import::DesignFormat fmt)
+@@ -26,6 +29,7 @@ SCH_IO_MGR::SCH_FILE_T MapSchImportPlugin(lixteen::import::DesignFormat fmt)
      case lixteen::import::DesignFormat::EasyEdaPro:      return SCH_IO_MGR::SCH_EASYEDAPRO;
      case lixteen::import::DesignFormat::EasyEdaStandard: return SCH_IO_MGR::SCH_EASYEDA;
      case lixteen::import::DesignFormat::PadsAscii:       return SCH_IO_MGR::SCH_PADS;
@@ -43933,15 +44297,17 @@ index 2670f7e4..4cfe6285 100644
      case lixteen::import::DesignFormat::EagleXml:        return SCH_IO_MGR::SCH_EAGLE;
      case lixteen::import::DesignFormat::CadstarArchive:  return SCH_IO_MGR::SCH_CADSTAR_ARCHIVE;
      default:                                             return SCH_IO_MGR::SCH_FILE_UNKNOWN;
-@@ -58,6 +62,7 @@ PCB_IO_MGR::PCB_FILE_T MapPcbImportPlugin(
+@@ -63,8 +67,8 @@ PCB_IO_MGR::PCB_FILE_T MapPcbImportPlugin(
+     case lixteen::import::DesignFormat::CadenceAllegro:  return PCB_IO_MGR::ALLEGRO;
      case lixteen::import::DesignFormat::EasyEdaPro:      return PCB_IO_MGR::EASYEDAPRO;
      case lixteen::import::DesignFormat::EasyEdaStandard: return PCB_IO_MGR::EASYEDA;
+-    case lixteen::import::DesignFormat::PadsBinary:
      case lixteen::import::DesignFormat::PadsAscii:       return PCB_IO_MGR::PADS;
 +    case lixteen::import::DesignFormat::PadsBinary:      return PCB_IO_MGR::PADS_BINARY;
      case lixteen::import::DesignFormat::EagleXml:        return PCB_IO_MGR::EAGLE;
      case lixteen::import::DesignFormat::CadstarArchive:  return PCB_IO_MGR::CADSTAR_PCB_ARCHIVE;
      default:                                             return PCB_IO_MGR::PCB_FILE_UNKNOWN;
-@@ -109,6 +114,13 @@ bool IsUnsafeTargetAnchorRoot(const std::filesystem::path& aDir)
+@@ -116,6 +120,13 @@ bool IsUnsafeTargetAnchorRoot(const std::filesystem::path& aDir)
      {
          return true;
      }
@@ -43955,7 +44321,7 @@ index 2670f7e4..4cfe6285 100644
      return false;
  }
  
-@@ -531,12 +543,21 @@ void LIXTEEN_WORKBENCH_HOST::ShowAboutLixteenDialog()
+@@ -538,12 +549,21 @@ void LIXTEEN_WORKBENCH_HOST::ShowAboutLixteenDialog()
      nameRow->Add(badge, 0, wxALIGN_CENTER_VERTICAL);
      titleCol->Add(nameRow, 0, wxBOTTOM, dlg.FromDIP(4));
  
@@ -43980,7 +44346,7 @@ index 2670f7e4..4cfe6285 100644
      auto* verLbl = new wxStaticText(&dlg, wxID_ANY, wxString::FromUTF8(verStr));
      verLbl->SetForegroundColour(pal.textSecondary);
      verLbl->SetBackgroundColour(pal.chromeBg);
-@@ -646,21 +667,33 @@ void LIXTEEN_WORKBENCH_HOST::showUpdateDialogWithCheck(
+@@ -653,21 +673,33 @@ void LIXTEEN_WORKBENCH_HOST::showUpdateDialogWithCheck(
              {
                  ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
              }
@@ -44015,7 +44381,7 @@ index 2670f7e4..4cfe6285 100644
  
          lixteen::update::UpdateInstallPlan plan;
          plan.installer_path    = aInstallerPath;
-@@ -670,9 +703,12 @@ void LIXTEEN_WORKBENCH_HOST::showUpdateDialogWithCheck(
+@@ -677,9 +709,12 @@ void LIXTEEN_WORKBENCH_HOST::showUpdateDialogWithCheck(
          plan.expected_sha256   = aManifest.sha256;
          plan.target_version    = aManifest.version;
          plan.target_hotfix_rev = aManifest.hotfix_rev;
@@ -44030,7 +44396,7 @@ index 2670f7e4..4cfe6285 100644
  #endif
          if (m_managerFrame && m_managerFrame->IsProjectActive())
          {
-@@ -846,9 +882,13 @@ void LIXTEEN_WORKBENCH_HOST::applyUpdateCheckBadgeState(const lixteen::update::U
+@@ -853,9 +888,13 @@ void LIXTEEN_WORKBENCH_HOST::applyUpdateCheckBadgeState(const lixteen::update::U
  
  void LIXTEEN_WORKBENCH_HOST::SyncUpdateNotificationBadge()
  {
@@ -44044,7 +44410,7 @@ index 2670f7e4..4cfe6285 100644
      LixteenSetPendingUpdateBadge(frameHwnd, m_pendingUpdateBadgeActive);
  
      if (!m_managerFrame || m_managerFrame->IsBeingDeleted())
-@@ -922,13 +962,13 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
+@@ -929,13 +968,13 @@ void LIXTEEN_WORKBENCH_HOST::StartStartupUpdateCheck()
      }
      m_startupUpdateChecked = true;
  
@@ -44062,32 +44428,42 @@ index 2670f7e4..4cfe6285 100644
              {
                  return;
              }
-@@ -2117,11 +2157,11 @@ void LIXTEEN_WORKBENCH_HOST::PromptSmartImportFile()
+@@ -2101,7 +2140,8 @@ ManagedImportResult LIXTEEN_WORKBENCH_HOST::ImportExternalDesignBatch(
+                 : disc.primary_format;
+         const PCB_IO_MGR::PCB_FILE_T pcbPlugin = MapPcbImportPlugin(effFmt, disc.pcb_entry);
+ 
+-        partialPads = effFmt == lixteen::import::DesignFormat::PadsBinary;
++        partialPads = (effFmt == lixteen::import::DesignFormat::PadsBinary &&
++                       pcbPlugin != PCB_IO_MGR::PADS_BINARY);
+         if (partialPads)
+             appendImportNote(lixteen::workbench::DiagnosticSeverity::Warning, "pads_binary_partial",
+                              "PADS 二进制导入需复核",
+@@ -2258,11 +2298,11 @@ void LIXTEEN_WORKBENCH_HOST::PromptSmartImportFile()
      }
  
      const wxString wildcard = wxString::FromUTF8(
--        "All Supported EDA Formats|*.PrjPcb;*.SchDoc;*.PcbDoc;*.IntLib;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.epro;*.eprj;*.epro2;*.zip;*.json;*.opj;*.dsn;*.olb;*.brd;*.mcm;*.sip;*.asc;*.txt;*.epf;*.sch;*.csa;*.cpa|"
+-        "All Supported EDA Formats|*.PrjPcb;*.SchDoc;*.PcbDoc;*.IntLib;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.epro;*.eprj;*.epro2;*.zip;*.json;*.opj;*.dsn;*.olb;*.brd;*.mcm;*.sip;*.asc;*.pcb;*.txt;*.epf;*.sch;*.csa;*.cpa|"
 +        "All Supported EDA Formats|*.PrjPcb;*.SchDoc;*.PcbDoc;*.IntLib;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.epro;*.eprj;*.epro2;*.zip;*.json;*.opj;*.dsn;*.olb;*.brd;*.mcm;*.sip;*.pcb;*.asc;*.txt;*.epf;*.sch;*.csa;*.cpa|"
          "Cadence (OrCAD + Allegro) (*.opj;*.dsn;*.olb;*.brd;*.mcm;*.sip)|*.opj;*.dsn;*.olb;*.brd;*.mcm;*.sip|"
          "Altium Designer (*.PrjPcb;*.SchDoc;*.PcbDoc;*.IntLib)|*.PrjPcb;*.SchDoc;*.PcbDoc;*.IntLib;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc|"
          "嘉立创 EDA (*.epro;*.eprj;*.epro2;*.zip;*.json)|*.epro;*.eprj;*.epro2;*.zip;*.json|"
--        "PADS / EAGLE / CADSTAR (*.asc;*.txt;*.epf;*.sch;*.brd;*.csa;*.cpa)|*.asc;*.txt;*.epf;*.sch;*.brd;*.csa;*.cpa|"
+-        "PADS / EAGLE / CADSTAR (*.asc;*.pcb;*.txt;*.epf;*.sch;*.brd;*.csa;*.cpa)|*.asc;*.pcb;*.txt;*.epf;*.sch;*.brd;*.csa;*.cpa|"
 +        "PADS / EAGLE / CADSTAR (*.pcb;*.asc;*.txt;*.epf;*.sch;*.brd;*.csa;*.cpa)|*.pcb;*.asc;*.txt;*.epf;*.sch;*.brd;*.csa;*.cpa|"
          "All files (*.*)|*.*");
  
      PromptSmartImportFormat(wildcard);
-@@ -2694,12 +2734,12 @@ void LIXTEEN_WORKBENCH_HOST::PromptCombinedImportDialog(const wxString& aPresetT
+@@ -2841,12 +2881,12 @@ void LIXTEEN_WORKBENCH_HOST::PromptCombinedImportDialog(const wxString& aPresetT
          const wxString wc = isCadence
                                  ? wxString::FromUTF8(
                                        "Cadence Allegro PCB (*.brd;*.mcm;*.sip)|*.brd;*.mcm;*.sip|"
--                                      "全部 PCB 格式 (*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json)|"
--                                      "*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json|"
+-                                      "全部 PCB 格式 (*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.pcb;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json)|"
+-                                      "*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.pcb;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json|"
 +                                      "全部 PCB 格式 (*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.pcb;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json)|"
 +                                      "*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.pcb;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json|"
                                        "All files (*.*)|*.*")
                                  : wxString::FromUTF8(
--                                      "全部 PCB 格式 (*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json)|"
--                                      "*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json|"
+-                                      "全部 PCB 格式 (*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.pcb;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json)|"
+-                                      "*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.asc;*.pcb;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json|"
 +                                      "全部 PCB 格式 (*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.pcb;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json)|"
 +                                      "*.brd;*.mcm;*.sip;*.PcbDoc;*.cspcbdoc;*.cmpcbdoc;*.swpcbdoc;*.pcb;*.asc;*.cpa;*.epro;*.eprj;*.epro2;*.zip;*.json|"
                                        "Cadence Allegro (*.brd;*.mcm;*.sip)|*.brd;*.mcm;*.sip|"
@@ -44142,10 +44518,10 @@ index 80f2b524..26854220 100644
 +    return true;
  }
 diff --git a/src/lixteen/kicad_wb/lixteen_workbench_workspace.cpp b/src/lixteen/kicad_wb/lixteen_workbench_workspace.cpp
-index d2e06821..d3ddbd29 100644
+index 97459563..f9cf9022 100644
 --- a/src/lixteen/kicad_wb/lixteen_workbench_workspace.cpp
 +++ b/src/lixteen/kicad_wb/lixteen_workbench_workspace.cpp
-@@ -2043,7 +2043,7 @@ bool LIXTEEN_WORKBENCH_HOST::OpenWorkspacePcb(const std::filesystem::path& aProj
+@@ -2058,7 +2058,7 @@ bool LIXTEEN_WORKBENCH_HOST::OpenWorkspacePcb(const std::filesystem::path& aProj
      }
      else if (!ok)
      {
@@ -44748,7 +45124,7 @@ index 7f365654..bf3c3699 100644
              "未发现活跃桌面端",
          };
 diff --git a/src/lixteen/pcb/stackup_impedance.cpp b/src/lixteen/pcb/stackup_impedance.cpp
-index 71081ad4..7afac700 100644
+index f2d548bd..d7d81da1 100644
 --- a/src/lixteen/pcb/stackup_impedance.cpp
 +++ b/src/lixteen/pcb/stackup_impedance.cpp
 @@ -24,6 +24,12 @@
@@ -45559,7 +45935,7 @@ index 7f200dcd..779ad1bf 100644
      }
  };
 diff --git a/src/lixteen/update/auto_updater.cpp b/src/lixteen/update/auto_updater.cpp
-index e44fc7bc..b45f1108 100644
+index e44fc7bc..8f745115 100644
 --- a/src/lixteen/update/auto_updater.cpp
 +++ b/src/lixteen/update/auto_updater.cpp
 @@ -1,5 +1,6 @@
@@ -45896,7 +46272,7 @@ index e44fc7bc..b45f1108 100644
  std::string ComputeFileSha256Hex(const std::filesystem::path& aFilePath,
                                   std::string*                 aOutError)
  {
-@@ -3092,5 +3326,758 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
+@@ -3092,5 +3326,831 @@ bool LaunchSeamlessUpdateAndRestart(const UpdateInstallPlan&     aPlan,
      ::CloseHandle(pi.hProcess);
      return true;
  }
@@ -46366,12 +46742,60 @@ index e44fc7bc..b45f1108 100644
 +        return res;
 +    }
 +
-+    res.ok               = true;
-+    res.update_available = IsRemoteUpdateNewer(res.current_version,
-+                                               res.current_hotfix_rev,
-+                                               res.manifest.version,
-+                                               res.manifest.hotfix_rev,
-+                                               &res.is_hotfix);
++    res.ok = true;
++    const bool newer = IsRemoteUpdateNewer(res.current_version,
++                                           res.current_hotfix_rev,
++                                           res.manifest.version,
++                                           res.manifest.hotfix_rev,
++                                           &res.is_hotfix);
++    auto isCompatiblePlatformPackage = [](const std::string& aUrl, std::string* aOutReason) -> bool {
++        std::string path = ToLowerAscii(TrimAscii(aUrl));
++        const size_t qPos = path.find_first_of("?#");
++        if (qPos != std::string::npos)
++            path.resize(qPos);
++        auto endsWith = [&](const char* aSuf) {
++            const size_t n = std::strlen(aSuf);
++            return path.size() >= n && path.compare(path.size() - n, n, aSuf) == 0;
++        };
++#if defined(__APPLE__)
++        if (endsWith(".exe") || endsWith(".msi") || endsWith(".msix") || endsWith(".appx")
++            || endsWith(".bat") || endsWith(".ps1") || endsWith(".cmd")
++            || endsWith(".appimage") || endsWith(".deb") || endsWith(".rpm"))
++        {
++            if (aOutReason)
++            {
++                *aOutReason = "官方更新源当前仅提供 Windows 安装包（.exe），暂未发布 macOS 安装包（.dmg/.pkg），"
++                              "已自动跳过下载。请通过 macOS 分支源码构建或 macOS DMG 升级。";
++            }
++            return false;
++        }
++        return true;
++#else
++        if (endsWith(".exe") || endsWith(".msi") || endsWith(".dmg") || endsWith(".pkg"))
++        {
++            if (aOutReason)
++            {
++                *aOutReason = "官方更新源安装包格式不适用于当前操作系统，已跳过自动下载。";
++            }
++            return false;
++        }
++        return true;
++#endif
++    };
++
++    if (newer)
++    {
++        std::string compatNote;
++        if (!isCompatiblePlatformPackage(res.manifest.url, &compatNote))
++        {
++            // Keep update_available=false so background startup checks stay silent and
++            // never show a broken "Update & Restart" prompt for a Windows .exe installer.
++            res.update_available = false;
++            res.error_message    = "上游已发布 ViaLeap v" + res.manifest.version + "，但" + compatNote;
++            return res;
++        }
++    }
++    res.update_available = newer;
 +    return res;
 +#else
 +    res.error_message = "当前构建未启用 libcurl，无法检查更新。";
@@ -46423,6 +46847,31 @@ index e44fc7bc..b45f1108 100644
 +    {
 +        out.error_message = urlErr;
 +        return out;
++    }
++    {
++        std::string urlPath = ToLowerAscii(TrimAscii(aManifest.url));
++        const size_t qPos = urlPath.find_first_of("?#");
++        if (qPos != std::string::npos)
++            urlPath.resize(qPos);
++        auto endsWith = [&](const char* aSuf) {
++            const size_t n = std::strlen(aSuf);
++            return urlPath.size() >= n && urlPath.compare(urlPath.size() - n, n, aSuf) == 0;
++        };
++#if defined(__APPLE__)
++        if (endsWith(".exe") || endsWith(".msi") || endsWith(".msix") || endsWith(".appx")
++            || endsWith(".bat") || endsWith(".ps1") || endsWith(".cmd")
++            || endsWith(".appimage") || endsWith(".deb") || endsWith(".rpm"))
++        {
++            out.error_message = "安装包为非 macOS 格式（如 Windows .exe），已阻止下载。请通过 macOS 分支或 DMG 升级。";
++            return out;
++        }
++#else
++        if (endsWith(".exe") || endsWith(".msi") || endsWith(".dmg") || endsWith(".pkg"))
++        {
++            out.error_message = "安装包格式不适用于当前操作系统，已阻止下载。";
++            return out;
++        }
++#endif
 +    }
 +
 +    std::error_code ec;
@@ -47035,7 +47484,7 @@ index 08ced50a..2b26da78 100644
  
      json summary = {
 diff --git a/src/lixteen/workbench/help_center_catalog.cpp b/src/lixteen/workbench/help_center_catalog.cpp
-index f703c78e..461e31fe 100644
+index ebfe406d..3dde9bc9 100644
 --- a/src/lixteen/workbench/help_center_catalog.cpp
 +++ b/src/lixteen/workbench/help_center_catalog.cpp
 @@ -556,6 +556,9 @@ std::filesystem::path ResolveHelpCenterHtmlPath(const std::filesystem::path& aEx
@@ -47229,6 +47678,105 @@ index 2173c434..2e9ffdfd 100644
          std::error_code rmEc;
          std::filesystem::remove(tmpTarget, rmEc);
          return false;
+diff --git a/src/lixteen/workbench/recent_project.cpp b/src/lixteen/workbench/recent_project.cpp
+index 9c2d48f3..67a2a6f6 100644
+--- a/src/lixteen/workbench/recent_project.cpp
++++ b/src/lixteen/workbench/recent_project.cpp
+@@ -139,6 +139,16 @@ RecentProjectPlan PlanRecentProjectRemoval(const fs::path& project, const std::v
+     return plan;
+ }
+ 
++#ifdef __APPLE__
++namespace detail
++{
++bool MoveFileToMacTrash(const std::string& aUtf8Path, std::string& aOutError);
++} // namespace detail
++#endif
++} // namespace lixteen::workbench
++
++namespace lixteen::workbench
++{
+ std::string RecycleRecentProject(const RecentProjectPlan& confirmed,
+                                  const std::vector<fs::path>& openProjects, void* ownerWindow)
+ {
+@@ -172,9 +182,27 @@ std::string RecycleRecentProject(const RecentProjectPlan& confirmed,
+         || aborted || guard->recycled != current.files.size())
+         return "操作已取消或未全部完成。已保留最近记录，请核对工程目录与回收站。";
+     return {};
++#elif defined(__APPLE__)
++    (void) ownerWindow;
++    size_t moved = 0;
++    for (const auto& entry : current.files)
++    {
++        std::string err;
++        if (!detail::MoveFileToMacTrash(entry.path.string(), err))
++        {
++            if (moved > 0)
++            {
++                return "部分文件已移到废纸篓，但后续操作失败：" + err
++                       + "。已保留最近记录，请核对工程目录与废纸篓。";
++            }
++            return err.empty() ? "无法将文件移到废纸篓，未移动文件。" : err;
++        }
++        ++moved;
++    }
++    return {};
+ #else
+     (void) ownerWindow;
+-    return "当前平台不支持 Windows 回收站。";
++    return "当前平台不支持系统回收站操作。";
+ #endif
+ }
+ } // namespace lixteen::workbench
+diff --git a/src/lixteen/workbench/recent_project_macos.mm b/src/lixteen/workbench/recent_project_macos.mm
+new file mode 100644
+index 00000000..29a32b44
+--- /dev/null
++++ b/src/lixteen/workbench/recent_project_macos.mm
+@@ -0,0 +1,43 @@
++#import <Foundation/Foundation.h>
++
++#include <string>
++
++namespace lixteen::workbench::detail
++{
++bool MoveFileToMacTrash(const std::string& aUtf8Path, std::string& aOutError)
++{
++    @autoreleasepool
++    {
++        NSString* nsPath = [NSString stringWithUTF8String:aUtf8Path.c_str()];
++        if (!nsPath || [nsPath length] == 0)
++        {
++            aOutError = "无效的工程文件路径。";
++            return false;
++        }
++        NSURL* fileUrl = [NSURL fileURLWithPath:nsPath isDirectory:NO];
++        if (!fileUrl)
++        {
++            aOutError = "无法构造 macOS 文件路径 URL。";
++            return false;
++        }
++        NSURL*   trashedUrl = nil;
++        NSError* nsErr      = nil;
++        BOOL ok = [[NSFileManager defaultManager] trashItemAtURL:fileUrl
++                                                resultingItemURL:&trashedUrl
++                                                           error:&nsErr];
++        if (!ok || !trashedUrl)
++        {
++            if (nsErr && [nsErr localizedDescription])
++            {
++                aOutError = std::string([[nsErr localizedDescription] UTF8String]);
++            }
++            else
++            {
++                aOutError = "未能将文件移到废纸篓，请核对工程目录与废纸篓状态。";
++            }
++            return false;
++        }
++        return true;
++    }
++}
++} // namespace lixteen::workbench::detail
 diff --git a/src/lixteen/workspace/git_server_manager.cpp b/src/lixteen/workspace/git_server_manager.cpp
 index 9a12efff..c6873325 100644
 --- a/src/lixteen/workspace/git_server_manager.cpp
