@@ -40320,6 +40320,110 @@ index a798b6f5..76b7ce86 100644
  };
  
  enum class ArtifactRole
+diff --git a/src/lixteen/include/lixteen/util/length_text.h b/src/lixteen/include/lixteen/util/length_text.h
+index 3671c291..ca886920 100644
+--- a/src/lixteen/include/lixteen/util/length_text.h
++++ b/src/lixteen/include/lixteen/util/length_text.h
+@@ -2,11 +2,62 @@
+ 
+ #include <charconv>
+ #include <cmath>
++#include <cstdio>
++#include <cstdlib>
+ #include <string>
+ #include <string_view>
++#ifdef __APPLE__
++#include <xlocale.h>
++#endif
+ 
+ namespace lixteen::units
+ {
++namespace detail
++{
++inline bool ParseDecimalDouble(std::string_view text, double& outValue, size_t& outConsumed)
++{
++    if (text.empty()) return false;
++#ifdef __APPLE__
++    // Apple libc++ gates floating-point std::from_chars behind macOS 26.0.
++    // Reject leading whitespace, '+', and hex prefixes so behavior matches std::from_chars.
++    const char c0 = text[0];
++    if (c0 == ' ' || c0 == '\t' || c0 == '\r' || c0 == '\n' || c0 == '+') return false;
++    const size_t digPos = (c0 == '-') ? 1 : 0;
++    if (digPos + 1 < text.size() && text[digPos] == '0'
++        && (text[digPos + 1] == 'x' || text[digPos + 1] == 'X'))
++        return false;
++    std::string copy(text);
++    char* endPtr = nullptr;
++    const double val = ::strtod_l(copy.c_str(), &endPtr, nullptr);
++    if (endPtr == copy.c_str() || !std::isfinite(val)) return false;
++    outValue = val;
++    outConsumed = static_cast<size_t>(endPtr - copy.c_str());
++    return true;
++#else
++    double val = 0.0;
++    const auto read = std::from_chars(text.data(), text.data() + text.size(), val);
++    if (read.ec != std::errc{} || !std::isfinite(val)) return false;
++    outValue = val;
++    outConsumed = static_cast<size_t>(read.ptr - text.data());
++    return true;
++#endif
++}
++
++inline char* FormatFixedDouble(char* buf, size_t bufSize, double value, int places)
++{
++#ifdef __APPLE__
++    // Apple libc++ gates floating-point std::to_chars behind macOS 13.3.
++    const int n = ::snprintf_l(buf, bufSize, nullptr, "%.*f", places, value);
++    if (n <= 0 || static_cast<size_t>(n) >= bufSize) return nullptr;
++    return buf + n;
++#else
++    auto end = std::to_chars(buf, buf + bufSize, value, std::chars_format::fixed, places);
++    if (end.ec != std::errc{}) return nullptr;
++    return end.ptr;
++#endif
++}
++} // namespace detail
++
+ // The text in an editable cell can be parsed and saved even without a user edit.
+ // Choose the shortest fixed representation that round-trips the PCB nanometre.
+ inline std::string LengthText(double mm, bool mil)
+@@ -19,15 +70,17 @@ inline std::string LengthText(double mm, bool mil)
+     char buf[64];
+     for (int places = mil ? 2 : 3; places <= 6; ++places)
+     {
+-        auto end = std::to_chars(buf, buf + sizeof(buf), value, std::chars_format::fixed, places);
+-        if (end.ec != std::errc{}) return {};
++        char* endPtr = detail::FormatFixedDouble(buf, sizeof(buf), value, places);
++        if (!endPtr) return {};
+         double parsed = 0.0;
+-        if (std::from_chars(buf, end.ptr, parsed).ec != std::errc{}
++        size_t consumed = 0;
++        if (!detail::ParseDecimalDouble(std::string_view(buf, static_cast<size_t>(endPtr - buf)), parsed, consumed)
++            || consumed != static_cast<size_t>(endPtr - buf)
+             || std::round(parsed * scale) != nm)
+             continue;
+-        while (end.ptr[-1] == '0') --end.ptr;
+-        if (end.ptr[-1] == '.') --end.ptr;
+-        return std::string(buf, end.ptr);
++        while (endPtr > buf && endPtr[-1] == '0') --endPtr;
++        if (endPtr > buf && endPtr[-1] == '.') --endPtr;
++        return std::string(buf, endPtr);
+     }
+     return {};
+ }
+@@ -40,9 +93,9 @@ inline bool ParseLengthText(std::string_view text, bool defaultMil, double& mm)
+     text = text.substr(first, text.find_last_not_of(spaces) + 1 - first);
+     if (text.front() == '+') text.remove_prefix(1);
+     double value = 0;
+-    const auto read = std::from_chars(text.data(), text.data() + text.size(), value);
+-    if (read.ec != std::errc{} || !std::isfinite(value)) return false;
+-    text.remove_prefix(read.ptr - text.data());
++    size_t consumed = 0;
++    if (!detail::ParseDecimalDouble(text, value, consumed)) return false;
++    text.remove_prefix(consumed);
+     if (!text.empty())
+     {
+         const auto pos = text.find_first_not_of(spaces);
 diff --git a/src/lixteen/kicad_wb/ai_settings/ai_settings_cli_providers.cpp b/src/lixteen/kicad_wb/ai_settings/ai_settings_cli_providers.cpp
 index 218537a3..1ea97d4c 100644
 --- a/src/lixteen/kicad_wb/ai_settings/ai_settings_cli_providers.cpp
