@@ -32951,7 +32951,7 @@ index 1e9c12c2..e3b0b7a8 100644
          return failure( wxString::Format( _( "Unable to determine file format for '%s'\n" ),
                                            job->m_inputFile ) );
 diff --git a/src/lixteen/CMakeLists.txt b/src/lixteen/CMakeLists.txt
-index 6a5cafae..f3c1f4c1 100644
+index 6a5cafae..2eadec1b 100644
 --- a/src/lixteen/CMakeLists.txt
 +++ b/src/lixteen/CMakeLists.txt
 @@ -149,41 +149,78 @@ if(_lixteen_standalone)
@@ -33055,12 +33055,11 @@ index 6a5cafae..f3c1f4c1 100644
      if(TARGET pcbcommon)
          target_link_libraries(pcbcommon PUBLIC lixteen_core)
      endif()
-@@ -191,6 +228,30 @@ endif()
+@@ -191,6 +228,29 @@ endif()
  
  if(WIN32)
      target_link_libraries(lixteen_core PUBLIC Advapi32 Winhttp Bcrypt Ws2_32 Version Dbghelp Ole32 Shell32 Uuid)
 +elseif(APPLE)
-+    enable_language(OBJCXX)
 +    target_sources(lixteen_core PRIVATE workbench/recent_project_macos.mm)
 +    find_library(LIXTEEN_SECURITY_FRAMEWORK Security REQUIRED)
 +    find_library(LIXTEEN_COREFOUNDATION_FRAMEWORK CoreFoundation REQUIRED)
@@ -33086,7 +33085,7 @@ index 6a5cafae..f3c1f4c1 100644
  endif()
  
  if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixteen_workbench_host.cpp")
-@@ -340,6 +401,9 @@ if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixt
+@@ -340,6 +400,9 @@ if(NOT _lixteen_standalone AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/kicad_wb/lixt
                      "${CMAKE_BINARY_DIR}/kicad/WebView2Loader.dll"
              )
          endif()
@@ -33096,7 +33095,7 @@ index 6a5cafae..f3c1f4c1 100644
      endif()
  endif()
  
-@@ -366,6 +430,27 @@ else()
+@@ -366,6 +429,27 @@ else()
      target_compile_options(lixteen_mcp_server PRIVATE -Wall -Wextra -Wpedantic)
  endif()
  target_link_libraries(lixteen_mcp_server PRIVATE lixteen_core)
