@@ -538,6 +538,11 @@ codesign --force --sign - "${APP_DIR}"
 codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 
 echo "=== [6/7] Installing to /Applications/Lixteen-EDA.app (Fresh Non-Cloned Tar Copy) ==="
+if pgrep -f "/Applications/Lixteen-EDA.app/Contents/MacOS/kicad" >/dev/null 2>&1; then
+  echo "[INFO] Closing running /Applications/Lixteen-EDA.app before replacing bundle..."
+  pkill -f "/Applications/Lixteen-EDA.app/Contents/MacOS/kicad" 2>/dev/null || true
+  sleep 1
+fi
 rm -rf "/Applications/Lixteen-EDA.app"
 tar -C "${INSTALL_DIR}" -cf - "Lixteen-EDA.app" | tar -C "/Applications" -xf -
 xattr -dr com.apple.quarantine "/Applications/Lixteen-EDA.app" 2>/dev/null || true
