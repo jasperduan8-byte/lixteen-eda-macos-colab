@@ -16,10 +16,10 @@ index a204978a..22525d43 100644
  
  # Require the same wxWidgets version as is used by wxPython
 diff --git a/engine/kicad/common/CMakeLists.txt b/engine/kicad/common/CMakeLists.txt
-index d44924bf..0321b9e6 100644
+index d44924bf..e605d48c 100644
 --- a/engine/kicad/common/CMakeLists.txt
 +++ b/engine/kicad/common/CMakeLists.txt
-@@ -479,6 +479,26 @@ if( APPLE )
+@@ -479,6 +479,21 @@ if( APPLE )
      set_target_properties( kicommon PROPERTIES INSTALL_RPATH
              "@executable_path/../Frameworks" )
      set_target_properties( kicommon PROPERTIES BUILD_WITH_INSTALL_RPATH 1 )
@@ -31,22 +31,17 @@ index d44924bf..0321b9e6 100644
 +        PROPERTIES
 +            SKIP_PRECOMPILE_HEADERS ON
 +    )
-+    find_library( LIXTEEN_KICOMMON_AVFOUNDATION AVFoundation REQUIRED )
-+    find_library( LIXTEEN_KICOMMON_COREMEDIA CoreMedia REQUIRED )
-+    find_library( LIXTEEN_KICOMMON_COREVIDEO CoreVideo REQUIRED )
-+    find_library( LIXTEEN_KICOMMON_CORETEXT CoreText REQUIRED )
-+    find_library( LIXTEEN_KICOMMON_FOUNDATION Foundation REQUIRED )
-+    target_link_libraries( kicommon PRIVATE
-+        ${LIXTEEN_KICOMMON_AVFOUNDATION}
-+        ${LIXTEEN_KICOMMON_COREMEDIA}
-+        ${LIXTEEN_KICOMMON_COREVIDEO}
-+        ${LIXTEEN_KICOMMON_CORETEXT}
-+        ${LIXTEEN_KICOMMON_FOUNDATION}
++    target_link_libraries( kicommon
++        "-framework AVFoundation"
++        "-framework CoreMedia"
++        "-framework CoreVideo"
++        "-framework CoreText"
++        "-framework Foundation"
 +    )
  endif()
  
  target_compile_definitions( kicommon PRIVATE KICOMMON_DLL=1 )
-@@ -527,6 +547,12 @@ if( EXISTS "${CMAKE_SOURCE_DIR}/../../src/lixteen/pcb/stackup_impedance.cpp" )
+@@ -527,6 +542,12 @@ if( EXISTS "${CMAKE_SOURCE_DIR}/../../src/lixteen/pcb/stackup_impedance.cpp" )
              SKIP_PRECOMPILE_HEADERS ON
              COMPILE_DEFINITIONS "LIXTEEN_USE_KICAD_JSON_COMMON=1"
      )
